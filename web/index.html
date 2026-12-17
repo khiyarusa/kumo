@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KUMO Studio</title>
+<style>
+@font-face{font-family:'Vazirmatn';src:url('/fonts/vazir.ttf') format('truetype');font-weight:100 900;font-display:swap;}
+:root{--bg:#060814;--panel:rgba(18,24,46,.82);--line:rgba(130,170,255,.18);--txt:#eef4ff;--muted:#9fb0d0;--cyan:#8fd3ff;--violet:#b69cff;--gold:#ffd166;--red:#ff7b7b;--green:#7ef0b2;}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:radial-gradient(1200px 700px at 75% -10%,rgba(84,70,220,.35),transparent 60%),radial-gradient(900px 600px at 10% 20%,rgba(30,140,255,.18),transparent 55%),var(--bg);color:var(--txt);font-family:'Vazirmatn',Tahoma,system-ui,sans-serif;}
+body{padding:24px 18px 60px;line-height:1.7}
+.wrap{max-width:1180px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+.brand{display:flex;align-items:center;gap:14px}
+.logo{font-family:'Lalezar','Vazirmatn',sans-serif;font-size:44px;letter-spacing:3px;background:linear-gradient(180deg,#fff,#9fd9ff 60%,#7f8cff);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 22px rgba(100,170,255,.45));direction:ltr}
+.tag{color:var(--muted);font-size:14px}
+.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pill{border:1px solid var(--line);background:rgba(12,18,38,.6);border-radius:999px;padding:7px 14px;font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:8px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
+.dot.off{background:var(--red);box-shadow:0 0 10px var(--red)}
+button,select,input,textarea{font:inherit;color:var(--txt)}
+button{cursor:pointer;border:1px solid var(--line);background:rgba(28,38,74,.75);padding:9px 16px;border-radius:12px;transition:.18s}
+button:hover{background:rgba(48,66,128,.9);transform:translateY(-1px)}
+button.primary{background:linear-gradient(135deg,#4f7cff,#8a5cff);border-color:transparent;font-weight:700;box-shadow:0 8px 22px rgba(80,100,255,.28)}
+button.primary:hover{filter:brightness(1.08)}
+button.small{padding:6px 12px;font-size:13px}
+input[type=text],textarea{width:100%;background:rgba(6,10,24,.72);border:1px solid var(--line);border-radius:12px;padding:10px 13px;outline:none}
+input[type=text]:focus,textarea:focus{border-color:rgba(140,190,255,.55);box-shadow:0 0 0 3px rgba(110,150,255,.12)}
+textarea{min-height:76px;resize:vertical}
+label.fld{display:block;font-size:13px;color:var(--muted);margin:8px 0 5px}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:18px 18px 16px;backdrop-filter:blur(14px);box-shadow:0 18px 50px rgba(0,0,0,.28);grid-column:span 12;position:relative;overflow:hidden}
+.card::before{content:"";position:absolute;inset:0 0 auto 0;height:1px;background:linear-gradient(90deg,transparent,rgba(150,200,255,.55),transparent)}
+.card h2{font-size:17px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+.card h2 .em{font-size:19px}
+.span6{grid-column:span 6}
+.span4{grid-column:span 4}
+.span8{grid-column:span 8}
+@media(max-width:900px){.span6,.span4,.span8{grid-column:span 12}}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.row > .grow{flex:1;min-width:160px}
+.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+pre{margin:12px 0 0;background:rgba(3,6,16,.72);border:1px solid rgba(120,160,255,.13);border-radius:14px;padding:12px 14px;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;line-height:1.65;color:#cfe0ff}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13.5px}
+.kv b{color:var(--muted);font-weight:500}
+.kv span{word-break:break-all}
+.idea{padding:9px 11px;border:1px solid rgba(130,170,255,.12);border-radius:12px;background:rgba(8,12,26,.45);margin-top:8px;font-size:13.5px}
+.idea small{color:var(--muted);display:block}
+.msg{font-size:13px;color:var(--muted);margin-top:8px}
+.msg.err{color:var(--red)}
+footer{text-align:center;color:rgba(160,180,220,.55);font-size:12.5px;margin-top:26px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="brand">
+    <div class="logo">KUMO</div>
+    <div><div style="font-weight:800;font-size:16px" data-i18n="app_name">KUMO Studio</div><div class="tag" data-i18n="tagline">AI-powered manga & manhwa translation studio</div></div>
+  </div>
+  <div class="controls">
+    <span class="pill"><span id="apiDot" class="dot off"></span><span id="apiPill">AI API</span></span>
+    <button id="langBtn" class="small" onclick="toggleLang()">فارسی</button>
+  </div>
+</header>
+
+<div class="grid">
+  <section class="card span4">
+    <h2><span class="em">☁️</span><span data-i18n="status_title">Status</span></h2>
+    <div class="kv">
+      <b data-i18n="status_model">Model</b><span id="sModel">—</span>
+      <b data-i18n="status_vision">Vision model</b><span id="sVision">—</span>
+      <b data-i18n="status_base">Base URL</b><span id="sBase">—</span>
+      <b data-i18n="status_key">API key</b><span id="sKey">—</span>
+      <b data-i18n="status_target">Target language</b><span id="sTarget">—</span>
+      <b data-i18n="status_config">Config file</b><span id="sCfg">—</span>
+    </div>
+    <div class="row" style="margin-top:14px"><button class="small" onclick="loadStatus()" data-i18n="refresh">Refresh</button></div>
+  </section>
+
+  <section class="card span8">
+    <h2><span class="em">📖</span><span data-i18n="tr_title">Translate a chapter</span></h2>
+    <label class="fld" data-i18n="tr_input">Input folder / CBZ / image path (local path on this machine)</label>
+    <input id="trInput" type="text" placeholder="/path/to/chapter-folder">
+    <label class="fld" data-i18n="tr_output">Output folder (optional)</label>
+    <input id="trOutput" type="text" placeholder="">
+    <div class="row" style="margin-top:10px">
+      <label class="chk"><input id="trMock" type="checkbox"> <span data-i18n="tr_mock">Mock offline mode</span></label>
+      <label class="chk"><input id="trForce" type="checkbox"> <span data-i18n="tr_force">Force re-read cache</span></label>
+      <label class="chk"><input id="trNoEnd" type="checkbox"> <span data-i18n="tr_noend">No end page</span></label>
+      <span class="grow"></span>
+      <button class="primary" onclick="startJob('translate')" data-i18n="tr_start">Start translation</button>
+    </div>
+    <pre id="trLog" data-i18n="log_placeholder">Job log will appear here…</pre>
+  </section>
+
+  <section class="card span6">
+    <h2><span class="em">🩺</span><span data-i18n="doc_title">Doctor & AI debugging</span></h2>
+    <div class="row">
+      <button onclick="runDoctor(false)" data-i18n="doc_run">Run diagnostics</button>
+      <button onclick="runDoctor(true)" data-i18n="doc_ai">Run with AI diagnosis</button>
+    </div>
+    <pre id="docOut" data-i18n="doc_placeholder">Diagnostics output…</pre>
+  </section>
+
+  <section class="card span6">
+    <h2><span class="em">🧠</span><span data-i18n="ask_title">Ask KUMO AI</span></h2>
+    <textarea id="askInput" data-i18n-placeholder="ask_ph" placeholder="Ask about translation style, a bug, an error log, or an idea…"></textarea>
+    <div class="row" style="margin-top:10px"><span class="grow"></span><button class="primary" onclick="askAi()" data-i18n="ask_btn">Ask</button></div>
+    <pre id="askOut" data-i18n="ask_placeholder">The AI reply will appear here…</pre>
+  </section>
+
+  <section class="card span12">
+    <h2><span class="em">🌙</span><span data-i18n="dream_title">Dream mode — ideas & overnight tasks</span></h2>
+    <div class="row">
+      <div class="grow"><input id="pinInput" type="text" data-i18n-placeholder="pin_ph" placeholder="Pin an idea for the next dream night…"></div>
+      <button onclick="pinIdea()" data-i18n="pin_btn">Pin</button>
+      <button onclick="loadIdeas()" data-i18n="ideas_refresh">Refresh ideas</button>
+      <label class="chk"><input id="dreamDry" type="checkbox" checked> <span data-i18n="dream_dry">Dry run</span></label>
+      <button class="primary" onclick="startJob('dream')" data-i18n="dream_start">Start dream</button>
+      <button onclick="loadReport()" data-i18n="report_btn">Latest report</button>
+    </div>
+    <div id="ideasList" class="msg" data-i18n="ideas_empty">No ideas loaded yet.</div>
+    <pre id="dreamLog" data-i18n="dream_log_placeholder">Dream log will appear here…</pre>
+    <pre id="reportOut" data-i18n="report_placeholder">Morning report will appear here…</pre>
+  </section>
+</div>
+<footer>KUMO Studio • Rust • <span data-i18n="footer">runs locally, your keys stay on this machine</span></footer>
+</div>
+<script>
+const I18N = {
+ en: { app_name:"KUMO Studio", tagline:"AI-powered manga & manhwa translation studio", status_title:"Status", status_model:"Model", status_vision:"Vision model", status_base:"Base URL", status_key:"API key", status_target:"Target language", status_config:"Config file", refresh:"Refresh",
+  tr_title:"Translate a chapter", tr_input:"Input folder / CBZ / image path (local path on this machine)", tr_output:"Output folder (optional)", tr_mock:"Mock offline mode", tr_force:"Force re-read cache", tr_noend:"No end page", tr_start:"Start translation", log_placeholder:"Job log will appear here…",
+  doc_title:"Doctor & AI debugging", doc_run:"Run diagnostics", doc_ai:"Run with AI diagnosis", doc_placeholder:"Diagnostics output…", ask_title:"Ask KUMO AI", ask_ph:"Ask about translation style, a bug, an error log, or an idea…", ask_btn:"Ask", ask_placeholder:"The AI reply will appear here…",
+  dream_title:"Dream mode — ideas & overnight tasks", pin_ph:"Pin an idea for the next dream night…", pin_btn:"Pin", ideas_refresh:"Refresh ideas", dream_dry:"Dry run", dream_start:"Start dream", report_btn:"Latest report", ideas_empty:"No ideas loaded yet.", dream_log_placeholder:"Dream log will appear here…", report_placeholder:"Morning report will appear here…",
+  footer:"runs locally, your keys stay on this machine", api_label:"AI API", copy:"Copy", copied:"Copied" },
+ fa: { app_name:"استودیوی کومو", tagline:"استودیوی ترجمه‌ی مانهوا و مانگا با هوش مصنوعی", status_title:"وضعیت", status_model:"مدل", status_vision:"مدل بینایی", status_base:"آدرس API", status_key:"کلید API", status_target:"زبان مقصد", status_config:"فایل تنظیمات", refresh:"بروزرسانی",
+  tr_title:"ترجمه‌ی یک فصل", tr_input:"مسیر پوشه / فایل CBZ / تصویر (مسیر محلی روی همین سیستم)", tr_output:"پوشه‌ی خروجی (اختیاری)", tr_mock:"حالت آزمایشی آفلاین", tr_force:"خواندن مجدد از کش نکن", tr_noend:"بدون صفحه‌ی پایان", tr_start:"شروع ترجمه", log_placeholder:"لاگ کار اینجا نمایش داده می‌شود…",
+  doc_title:"دکتر و عیب‌یابی با هوش مصنوعی", doc_run:"اجرای بررسی", doc_ai:"بررسی با عیب‌یابی هوش مصنوعی", doc_placeholder:"خروجی بررسی…", ask_title:"از هوش مصنوعی کومو بپرس", ask_ph:"درباره‌ی لحن ترجمه، یک باگ، لاگ خطا یا یک ایده بپرس…", ask_btn:"بپرس", ask_placeholder:"پاسخ هوش مصنوعی اینجا نمایش داده می‌شود…",
+  dream_title:"حالت رویا — ایده‌ها و تسک‌های شبانه", pin_ph:"یک ایده برای شب بعدی پین کن…", pin_btn:"پین", ideas_refresh:"بروزرسانی ایده‌ها", dream_dry:"اجرای آزمایشی", dream_start:"شروع رویا", report_btn:"آخرین گزارش", ideas_empty:"هنوز ایده‌ای بارگذاری نشده.", dream_log_placeholder:"لاگ رویا اینجا نمایش داده می‌شود…", report_placeholder:"گزارش صبحگاهی اینجا نمایش داده می‌شود…",
+  footer:"کاملاً محلی اجرا می‌شود؛ کلیدهایت روی همین سیستم می‌مانند", api_label:"API هوش مصنوعی" }
+};
+let lang = localStorage.getItem('kumo.lang') || 'en';
+function t(k){ return (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k; }
+function applyLang(){
+  document.documentElement.lang = lang; document.documentElement.dir = lang === 'fa' ? 'rtl' : 'ltr';
+  document.querySelectorAll('[data-i18n]').forEach(el => { const k = el.getAttribute('data-i18n'); if(k) el.textContent = t(k); });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { const k = el.getAttribute('data-i18n-placeholder'); if(k) el.placeholder = t(k); });
+  document.getElementById('langBtn').textContent = lang === 'en' ? 'فارسی' : 'English';
+  document.getElementById('apiPill').textContent = t('api_label');
+  localStorage.setItem('kumo.lang', lang);
+}
+function toggleLang(){ lang = lang === 'en' ? 'fa' : 'en'; applyLang(); }
+async function api(path, opts){ const r = await fetch(path, opts); return await r.json(); }
+async function loadStatus(){
+  try {
+    const s = await api('/api/status');
+    document.getElementById('sModel').textContent = s.model || '—';
+    document.getElementById('sVision').textContent = s.vision_model || '—';
+    document.getElementById('sBase').textContent = s.base_url || '—';
+    document.getElementById('sKey').textContent = s.has_key ? '••••••••' : 'not set';
+    document.getElementById('sTarget').textContent = s.target_language || '—';
+    document.getElementById('sCfg').textContent = s.config_path || '—';
+    document.getElementById('apiDot').className = 'dot' + (s.has_key ? '' : ' off');
+  } catch(e){ console.error(e); }
+}
+async function runDoctor(ai){
+  const el = document.getElementById('docOut'); el.textContent = '…';
+  try { const r = await api('/api/doctor', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ai: !!ai})}); el.textContent = (r.report || '') + (r.ai ? '\n\n🧠 ' + r.ai : ''); if(r.ai_error) el.textContent += '\n' + r.ai_error; }
+  catch(e){ el.textContent = String(e); }
+}
+async function askAi(){
+  const prompt = document.getElementById('askInput').value.trim(); if(!prompt) return;
+  const el = document.getElementById('askOut'); el.textContent = t('ask_placeholder');
+  try { const r = await api('/api/ask', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({prompt})}); el.textContent = r.ok ? r.reply : ('Error: ' + r.error); }
+  catch(e){ el.textContent = String(e); }
+}
+async function pinIdea(){
+  const inp = document.getElementById('pinInput'); const text = inp.value.trim(); if(!text) return;
+  await api('/api/pin', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({text})}); inp.value=''; loadIdeas();
+}
+async function loadIdeas(){
+  const el = document.getElementById('ideasList');
+  try {
+    const r = await api('/api/ideas');
+    if(!r.ideas || !r.ideas.length){ el.textContent = t('ideas_empty'); return; }
+    el.innerHTML = '';
+    r.ideas.slice(0,12).forEach((idea,i)=>{ const d=document.createElement('div'); d.className='idea'; const b=document.createElement('div'); b.textContent = (i+1)+'. '+idea.title; const sm=document.createElement('small'); sm.textContent = idea.source + ' · score ' + idea.score; d.appendChild(b); d.appendChild(sm); el.appendChild(d); });
+  } catch(e){ el.textContent = String(e); }
+}
+async function loadReport(){
+  const el = document.getElementById('reportOut');
+  try { const r = await api('/api/report'); el.textContent = r.ok ? r.report : t('report_placeholder'); }
+  catch(e){ el.textContent = String(e); }
+}
+let jobId = null; let pollTimer = null;
+async function startJob(kind){
+  const logEl = document.getElementById(kind === 'translate' ? 'trLog' : 'dreamLog');
+  let body = {kind};
+  if(kind === 'translate'){
+    const input = document.getElementById('trInput').value.trim(); if(!input){ logEl.textContent = '⚠️ input path is required'; return; }
+    body.input = input;
+    const out = document.getElementById('trOutput').value.trim(); if(out) body.output = out;
+    body.mock = document.getElementById('trMock').checked;
+    body.force = document.getElementById('trForce').checked;
+    body.no_end_page = document.getElementById('trNoEnd').checked;
+  } else {
+    body.dry_run = document.getElementById('dreamDry').checked;
+  }
+  try {
+    const r = await api('/api/jobs', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(body)});
+    if(!r.ok){ logEl.textContent = 'Error: ' + (r.error || 'could not start job'); return; }
+    jobId = r.id; logEl.textContent = '…';
+    if(pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(pollJob, 1200); pollJob();
+  } catch(e){ logEl.textContent = String(e); }
+}
+async function pollJob(){
+  if(!jobId) return;
+  try {
+    const r = await api('/api/jobs?id=' + encodeURIComponent(jobId));
+    const job = r.job; if(!job) return;
+    const logEl = document.getElementById(job.kind === 'translate' ? 'trLog' : 'dreamLog');
+    logEl.textContent = (job.log || '').trim() || '…';
+    logEl.scrollTop = logEl.scrollHeight;
+    if(job.status !== 'running'){ clearInterval(pollTimer); pollTimer = null; if(job.kind === 'dream') { loadReport(); } }
+  } catch(e){ console.error(e); }
+}
+applyLang(); loadStatus(); loadIdeas(); loadReport();
+</script>
+</body>
+</html>

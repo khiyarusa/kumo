@@ -1,0 +1,834 @@
+//! KUMO Dream — sleepytoken-inspired overnight idea worker.
+//! Mines ideas from notes/TODO files + the pin queue, asks AI to turn the best ones into specs,
+//! optionally runs an external coding agent in each task folder (with git checkpoints) and writes a morning report.
+
+use anyhow::{bail, Result};
+use chrono::Local;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::ai::{extract_json, msg_system, msg_user, AiClient};
+use crate::config::{ensure_dir, Config};
+use crate::i18n::{tr, Lang};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Idea {
+    pub title: String,
+    pub source: String,
+    pub detail: String,
+    pub score: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Task {
+    pub id: usize,
+    pub title: String,
+    pub source: String,
+    pub why: String,
+    pub spec: String,
+    pub plan: Vec<String>,
+    pub prompt: String,
+    pub status: String,
+    pub folder: String,
+}
+
+fn add_idea(
+    out: &mut Vec<Idea>,
+    seen: &mut HashMap<String, usize>,
+    title: &str,
+    source: &str,
+    detail: &str,
+    base_score: u32,
+) {
+    let t = title
+        .trim()
+        .trim_start_matches(['-', '*', '•'])
+        .trim()
+        .to_string();
+    if t.chars().count() < 4 || t.chars().count() > 200 {
+        return;
+    }
+    let low = t.to_lowercase();
+    if let Some(&idx) = seen.get(&low) {
+        out[idx].score += base_score.max(1);
+        return;
+    }
+    let mut score = base_score.max(1);
+    let up = low.as_str();
+    for kw in [
+        "fix",
+        "bug",
+        "add",
+        "build",
+        "support",
+        "feature",
+        "improve",
+        "refactor",
+        "test",
+        "docs",
+        "ui",
+        "api",
+        "speed",
+        "quality",
+        "ترجمه",
+        "بهبود",
+        "افزودن",
+        "رفع",
+        "باگ",
+    ] {
+        if up.contains(kw) {
+            score += 1;
+        }
+    }
+    if up.contains("when ") || up.contains("maybe ") {
+        score = score.saturating_sub(1);
+    }
+    seen.insert(low, out.len());
+    out.push(Idea {
+        title: t,
+        source: source.to_string(),
+        detail: detail.chars().take(600).collect(),
+        score,
+    });
+}
+
+fn scan_markdown_file(path: &Path, out: &mut Vec<Idea>, seen: &mut HashMap<String, usize>) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let src = path.display().to_string();
+    let mut in_ideas_section = false;
+    let mut section_level = 0usize;
+    for line in text.lines() {
+        let trim = line.trim();
+        if trim.starts_with('#') {
+            let level = trim.chars().take_while(|c| *c == '#').count();
+            let title = trim.trim_start_matches('#').trim().to_lowercase();
+            let is_idea_head = [
+                "idea",
+                "ideas",
+                "todo",
+                "to do",
+                "next",
+                "next steps",
+                "backlog",
+                "roadmap",
+                "ایده",
+                "کارها",
+                "بعدی",
+            ]
+            .iter()
+            .any(|k| title.contains(k));
+            if in_ideas_section && level <= section_level {
+                in_ideas_section = false;
+            }
+            if is_idea_head {
+                in_ideas_section = true;
+                section_level = level;
+            }
+            continue;
+        }
+        let low = trim.to_lowercase();
+        let candidate = if let Some(rest) = trim.strip_prefix("- [ ]") {
+            Some(rest.trim().to_string())
+        } else if let Some(rest) = trim.strip_prefix("* [ ]") {
+            Some(rest.trim().to_string())
+        } else if low.starts_with("todo:")
+            || low.starts_with("idea:")
+            || low.starts_with("next:")
+            || low.starts_with("fixme:")
+            || low.starts_with("note:")
+        {
+            Some(
+                trim.split_once(':')
+                    .map(|(_, r)| r.trim().to_string())
+                    .unwrap_or_default(),
+            )
+        } else if in_ideas_section
+            && (trim.starts_with("- ") || trim.starts_with("* ") || regex_numbered(trim))
+        {
+            Some(
+                trim.trim_start_matches(['-', '*'])
+                    .trim()
+                    .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')')
+                    .trim()
+                    .to_string(),
+            )
+        } else {
+            None
+        };
+        if let Some(t) = candidate {
+            if !t.is_empty() {
+                let detail_line = format!("{}: {}", src, trim);
+                add_idea(out, seen, &t, &src, &detail_line, 1);
+            }
+        }
+    }
+}
+
+fn regex_numbered(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_digit() => {
+            matches!(chars.next(), Some('.') | Some(')'))
+        }
+        _ => false,
+    }
+}
+
+/// Mine ideas from the pin queue, workspace note files and configured sources.
+pub fn mine_ideas(cfg: &Config, workspace_override: Option<&str>) -> Vec<Idea> {
+    let mut ideas: Vec<Idea> = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    // 1) pin queue
+    let queue = Config::home_path("queue.md");
+    if let Ok(text) = std::fs::read_to_string(&queue) {
+        for line in text.lines() {
+            let t = line.trim().trim_start_matches(['-', '*']).trim();
+            if !t.is_empty() {
+                add_idea(&mut ideas, &mut seen, t, "queue.md", t, 4);
+            }
+        }
+    }
+    // 2) workspace files
+    let ws = workspace_override
+        .map(PathBuf::from)
+        .or_else(|| {
+            if cfg.dream.workspace.trim().is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(cfg.dream.workspace.trim()))
+            }
+        })
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let named = [
+        "TODO.md",
+        "IDEAS.md",
+        "NOTES.md",
+        "ROADMAP.md",
+        "BACKLOG.md",
+        "PLAN.md",
+        "todo.md",
+        "ideas.md",
+        "notes.md",
+    ];
+    let mut files: Vec<PathBuf> = Vec::new();
+    let ideas_dir = ws.join("ideas");
+    if ideas_dir.is_dir() {
+        if let Ok(rd) = std::fs::read_dir(&ideas_dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().and_then(|x| x.to_str()) == Some("md") {
+                    files.push(p);
+                }
+            }
+        }
+    }
+    for n in named {
+        let p = ws.join(n);
+        if p.is_file() {
+            files.push(p);
+        }
+    }
+    for extra in &cfg.dream.sources {
+        let p = PathBuf::from(extra);
+        if p.is_file() {
+            files.push(p);
+        } else if p.is_dir() {
+            for e in walkdir::WalkDir::new(&p).max_depth(3).into_iter().flatten() {
+                let path = e.path();
+                if path.is_file()
+                    && matches!(path.file_name().and_then(|s| s.to_str()), Some(n) if named.contains(&n))
+                {
+                    files.push(path.to_path_buf());
+                }
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    for f in files {
+        scan_markdown_file(&f, &mut ideas, &mut seen);
+    }
+    ideas.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.cmp(&b.title)));
+    ideas.truncate(80);
+    ideas
+}
+
+fn slugify(s: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for ch in s.chars() {
+        if ch.is_alphanumeric() {
+            out.extend(ch.to_lowercase());
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        "task".into()
+    } else {
+        out.chars().take(42).collect()
+    }
+}
+
+fn heuristic_task(id: usize, idea: &Idea) -> Task {
+    let title = idea.title.clone();
+    let spec = format!("# SPEC — {title}\n\n## Goal\n{title}\n\n## Source\n{}\n\n## Acceptance criteria\n- [ ] The idea is implemented cleanly with tests where practical.\n- [ ] `cargo test` / project test suite passes.\n- [ ] Documentation/README updated if user-facing behavior changed.\n", idea.detail);
+    let plan = vec![
+        "Inspect the repository and locate the relevant module(s).".into(),
+        "Implement the smallest coherent change that fulfils the goal.".into(),
+        "Add or update tests and run the project test suite.".into(),
+        "Commit the work locally (never push).".into(),
+    ];
+    let prompt = format!("You are working inside this task folder. Read SPEC.md and NOTES.md.\nGoal: {title}\nSource idea: {}\nImplement it in a separate working copy or the task folder, run the tests, and write a summary into DONE.md. Never push, publish, send messages or access secrets. Work only inside this folder.", idea.detail);
+    Task {
+        id,
+        title,
+        source: idea.source.clone(),
+        why: format!("Mined from {} (score {})", idea.source, idea.score),
+        spec,
+        plan,
+        prompt,
+        status: "planned".into(),
+        folder: String::new(),
+    }
+}
+
+fn ai_pick_tasks(
+    cfg: &Config,
+    ideas: &[Idea],
+    max_tasks: usize,
+    lang: Lang,
+    log: &dyn Fn(&str),
+) -> Result<Vec<Task>> {
+    let client = AiClient::from_config(cfg, false)?;
+    let list: Vec<serde_json::Value> = ideas.iter().take(40).enumerate().map(|(i, x)| serde_json::json!({"id": i, "title": x.title, "source": x.source, "detail": x.detail, "score": x.score})).collect();
+    let lang_name = if lang.is_fa() { "Persian" } else { "English" };
+    let system = format!("You are KUMO Dream's planner. From the user's unfinished ideas/notes, pick the best {max_tasks} tasks that are valuable, unfinished and doable alone in a few hours. For each, write a concrete spec, an ordered plan and a ready-to-run prompt for a coding agent. Work in {} for prose fields. Never instruct the agent to push, publish, spend money or read secrets. Return ONLY valid JSON: {{\"tasks\":[{{\"id\":0,\"title\":\"...\",\"why\":\"...\",\"spec\":\"...\",\"plan\":[\"...\"],\"prompt\":\"...\"}}]}}", lang_name);
+    let msgs = vec![
+        msg_system(&system),
+        msg_user(&serde_json::to_string(&list)?),
+    ];
+    let content = client.chat(&msgs)?;
+    let v = extract_json(&content)?;
+    let arr = v
+        .get("tasks")
+        .and_then(|t| t.as_array())
+        .or_else(|| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for (i, item) in arr.iter().take(max_tasks).enumerate() {
+        let id = item
+            .get("id")
+            .and_then(|x| x.as_u64())
+            .map(|x| x as usize)
+            .unwrap_or(0);
+        let idea = ideas.get(id).cloned().unwrap_or_else(|| {
+            ideas.get(i).cloned().unwrap_or(Idea {
+                title: "Idea".into(),
+                source: "notes".into(),
+                detail: String::new(),
+                score: 0,
+            })
+        });
+        let title = item
+            .get("title")
+            .and_then(|x| x.as_str())
+            .unwrap_or(&idea.title)
+            .trim()
+            .to_string();
+        let why = item
+            .get("why")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let spec = item
+            .get("spec")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let plan: Vec<String> = item
+            .get("plan")
+            .and_then(|x| x.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let prompt = item
+            .get("prompt")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let base = heuristic_task(i, &idea);
+        out.push(Task {
+            id: i,
+            title,
+            source: idea.source.clone(),
+            why: if why.is_empty() { base.why } else { why },
+            spec: if spec.is_empty() { base.spec } else { spec },
+            plan: if plan.is_empty() { base.plan } else { plan },
+            prompt: if prompt.is_empty() {
+                base.prompt
+            } else {
+                prompt
+            },
+            status: "planned".into(),
+            folder: String::new(),
+        });
+        log(&format!("AI picked task {}", out.len()));
+    }
+    if out.is_empty() {
+        bail!("AI returned no tasks");
+    }
+    Ok(out)
+}
+
+fn git_checkpoint(folder: &Path, msg: &str) {
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(folder)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok()
+    };
+    if !folder.join(".git").exists() {
+        let _ = git(&["init", "-q"]);
+        let _ = git(&["config", "user.email", "kumo@local"]);
+        let _ = git(&["config", "user.name", "KUMO Dream"]);
+    }
+    let _ = git(&["add", "-A"]);
+    let _ = git(&["commit", "-q", "--no-verify", "-m", msg]);
+}
+
+fn run_agent_timeout(
+    cmdline: &str,
+    prompt: &str,
+    cwd: &Path,
+    log_path: &Path,
+    timeout: Duration,
+) -> (String, String) {
+    let full = if cmdline.contains("{prompt}") {
+        // write prompt to file too and pass path if placeholder used as {prompt_file}
+        let pf = cwd.join("PROMPT.md");
+        let _ = std::fs::write(&pf, prompt);
+        cmdline
+            .replace("{prompt_file}", &pf.display().to_string())
+            .replace("{prompt}", &prompt.replace('"', "'"))
+    } else {
+        format!("{cmdline} {}", prompt.replace('"', "'"))
+    };
+    let log_file = match std::fs::File::create(log_path) {
+        Ok(f) => f,
+        Err(e) => return ("failed".into(), format!("cannot create log: {e}")),
+    };
+    let log_err = match log_file.try_clone() {
+        Ok(f) => f,
+        Err(e) => return ("failed".into(), format!("cannot clone log: {e}")),
+    };
+    let mut command = if cfg!(target_os = "windows") {
+        let mut c = Command::new("cmd");
+        c.args(["/C", &full]);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.args(["-c", &full]);
+        c
+    };
+    command
+        .current_dir(cwd)
+        .stdout(Stdio::from(log_file))
+        .stderr(Stdio::from(log_err));
+    match command.spawn() {
+        Ok(mut child) => {
+            let start = Instant::now();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => return ("done".into(), format!("exit status {status}")),
+                    Ok(None) => {
+                        if start.elapsed() >= timeout {
+                            let _ = child.kill();
+                            return (
+                                "timeout".into(),
+                                format!("killed after {}s", timeout.as_secs()),
+                            );
+                        }
+                        std::thread::sleep(Duration::from_millis(700));
+                    }
+                    Err(e) => return ("failed".into(), format!("wait error: {e}")),
+                }
+            }
+        }
+        Err(e) => ("failed".into(), format!("spawn error: {e}")),
+    }
+}
+
+pub fn parse_duration(s: &str) -> Result<Duration> {
+    let s = s.trim().to_lowercase();
+    let mut total = 0u64;
+    let mut num = String::new();
+    let mut any = false;
+    for ch in s.chars() {
+        if ch.is_ascii_digit() {
+            num.push(ch);
+        } else {
+            let n: u64 = num.parse().unwrap_or(0);
+            num.clear();
+            match ch {
+                'h' => {
+                    total += n * 3600;
+                    any = true;
+                }
+                'm' => {
+                    total += n * 60;
+                    any = true;
+                }
+                's' => {
+                    total += n;
+                    any = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    if !num.is_empty() {
+        total += num.parse::<u64>().unwrap_or(0);
+        any = true;
+    }
+    if !any {
+        bail!("invalid duration (examples: 90m, 2h, 1h30m)");
+    }
+    Ok(Duration::from_secs(total))
+}
+
+fn until_deadline(until: &str) -> Option<Instant> {
+    let (hh, mm) = until.trim().split_once(':')?;
+    let hh: u32 = hh.trim().parse().ok()?;
+    let mm: u32 = mm.trim().parse().ok()?;
+    let now = Local::now();
+    let mut target = now.date_naive().and_hms_opt(hh, mm, 0)?;
+    if target <= now.naive_local() {
+        target += chrono::Duration::days(1);
+    }
+    let dur = (target - now.naive_local()).to_std().ok()?;
+    Some(Instant::now() + dur)
+}
+
+pub struct DreamOptions {
+    pub workspace: Option<String>,
+    pub until: Option<String>,
+    pub duration: Option<String>,
+    pub max_tasks: Option<usize>,
+    pub dry_run: bool,
+    pub agent: Option<String>,
+    pub mock: bool,
+}
+
+pub struct DreamResult {
+    pub day_dir: PathBuf,
+    pub report_path: PathBuf,
+    pub tasks: Vec<Task>,
+    pub ideas_count: usize,
+}
+
+pub fn run_dream(cfg: &Config, opts: DreamOptions, lang: Lang) -> Result<DreamResult> {
+    let log = |m: &str| println!("[kumo] {m}");
+    let deadline = if let Some(u) = &opts.until {
+        until_deadline(u)
+    } else if let Some(d) = &opts.duration {
+        parse_duration(d).ok().map(|d| Instant::now() + d)
+    } else {
+        None
+    };
+    let max_tasks = opts.max_tasks.unwrap_or(cfg.dream.max_tasks).max(1);
+    let ideas = mine_ideas(cfg, opts.workspace.as_deref());
+    let idea_count = ideas.len();
+    log(&format!(
+        "{}… {} {}",
+        tr(lang, "dream.scanning"),
+        idea_count,
+        tr(lang, "dream.ideas_found")
+    ));
+    if ideas.is_empty() {
+        bail!("{}", tr(lang, "dream.no_ideas"));
+    }
+    if opts.dry_run {
+        log(tr(lang, "dream.dry_run"));
+        for (i, idea) in ideas.iter().take(max_tasks).enumerate() {
+            println!(
+                "{:2}. [{}] {}  ({})",
+                i + 1,
+                idea.score,
+                idea.title,
+                idea.source
+            );
+        }
+        let day_dir = Config::home_path("dreams").join(Local::now().format("%Y-%m-%d").to_string());
+        return Ok(DreamResult {
+            day_dir,
+            report_path: PathBuf::new(),
+            tasks: Vec::new(),
+            ideas_count: idea_count,
+        });
+    }
+    let pick_ai = cfg.dream.use_ai_picker && !opts.mock && !cfg.ai.api_key.trim().is_empty();
+    let mut tasks = if pick_ai {
+        log(tr(lang, "dream.picking"));
+        match ai_pick_tasks(cfg, &ideas, max_tasks, lang, &log) {
+            Ok(t) => t,
+            Err(e) => {
+                log(&format!("AI picker unavailable ({e}); using local ranking"));
+                ideas
+                    .iter()
+                    .take(max_tasks)
+                    .enumerate()
+                    .map(|(i, idea)| heuristic_task(i, idea))
+                    .collect()
+            }
+        }
+    } else {
+        ideas
+            .iter()
+            .take(max_tasks)
+            .enumerate()
+            .map(|(i, idea)| heuristic_task(i, idea))
+            .collect()
+    };
+
+    let day = Local::now().format("%Y-%m-%d").to_string();
+    let day_dir = Config::home_path("dreams").join(&day);
+    ensure_dir(&day_dir)?;
+    let agent_cmd = opts.agent.clone().or_else(|| {
+        if cfg.dream.agent_command.trim().is_empty() {
+            None
+        } else {
+            Some(cfg.dream.agent_command.clone())
+        }
+    });
+    let timeout = Duration::from_secs(cfg.dream.run_minutes.max(1) * 60);
+    let agent_runs = if cfg!(target_os = "windows") {
+        "cmd"
+    } else {
+        "sh"
+    };
+    let _ = agent_runs;
+    log(&format!(
+        "{} ({})",
+        tr(lang, "dream.title"),
+        if agent_cmd.is_some() {
+            tr(lang, "dream.agent_run")
+        } else {
+            "spec-only"
+        }
+    ));
+
+    for (idx, task) in tasks.iter_mut().enumerate() {
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl {
+                log(tr(lang, "dream.budget_spent"));
+                break;
+            }
+        }
+        let slug = format!("{:02}-{}", idx + 1, slugify(&task.title));
+        let folder = day_dir.join(&slug);
+        ensure_dir(&folder)?;
+        task.folder = folder.display().to_string();
+        std::fs::write(
+            folder.join("TASK.md"),
+            format!(
+                "# {}\n\n- id: {}\n- source: {}\n- score: {}\n\n{}\n",
+                task.title, task.id, task.source, task.why, task.why
+            ),
+        )?;
+        std::fs::write(folder.join("SPEC.md"), &task.spec)?;
+        let plan_md = task
+            .plan
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("{}. {p}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(
+            folder.join("PROMPT.md"),
+            format!("{}\n\n## Plan\n{}\n", task.prompt, plan_md),
+        )?;
+        std::fs::write(
+            folder.join("NOTES.md"),
+            format!("# NOTES — {}\n\n- [ ] started\n", task.title),
+        )?;
+        git_checkpoint(&folder, "kumo dream: initial spec");
+        log(&format!(
+            "{}: {} ({})",
+            tr(lang, "dream.task_start"),
+            task.title,
+            folder.display()
+        ));
+        if let Some(cmd) = &agent_cmd {
+            let prompt = format!("{}\n\n## Plan\n{}\n", task.prompt, plan_md);
+            let (status, detail) =
+                run_agent_timeout(cmd, &prompt, &folder, &folder.join("agent.log"), timeout);
+            task.status = status.clone();
+            std::fs::write(
+                folder.join("DONE.md"),
+                format!(
+                    "# DONE — {}\n\n- status: {}\n- detail: {}\n- log: agent.log\n",
+                    task.title, status, detail
+                ),
+            )?;
+            git_checkpoint(&folder, &format!("kumo dream: agent run ({status})"));
+            log(&format!(
+                "{}: {} — {}",
+                tr(lang, "dream.task_done"),
+                task.title,
+                status
+            ));
+        } else {
+            task.status = "spec-ready".into();
+            std::fs::write(folder.join("DONE.md"), format!("# DONE — {}\n\n- status: spec-ready (no external agent command configured)\n- run a coding agent in this folder with PROMPT.md, then commit.\n", task.title))?;
+            git_checkpoint(&folder, "kumo dream: spec ready");
+            log(&format!(
+                "{}: {} — spec-ready",
+                tr(lang, "dream.task_done"),
+                task.title
+            ));
+        }
+    }
+    if agent_cmd.is_none() {
+        log(tr(lang, "dream.specs_only"));
+    }
+    let report_path = day_dir.join("REPORT.md");
+    let report = render_report(&day, &tasks, idea_count, lang, &opts);
+    std::fs::write(&report_path, report)?;
+    log(&format!(
+        "{}: {}",
+        tr(lang, "dream.report"),
+        report_path.display()
+    ));
+    log(tr(lang, "dream.finished"));
+    Ok(DreamResult {
+        day_dir,
+        report_path,
+        tasks,
+        ideas_count: idea_count,
+    })
+}
+
+fn render_report(
+    day: &str,
+    tasks: &[Task],
+    ideas_count: usize,
+    lang: Lang,
+    opts: &DreamOptions,
+) -> String {
+    let mut out = String::new();
+    if lang.is_fa() {
+        out.push_str(&format!("# گزارش صبحگاهی کومو — {day}\n\n"));
+        out.push_str(&format!(
+            "- ایده‌های بررسی‌شده: {ideas_count}\n- تسک‌های انتخاب‌شده: {}\n\n",
+            tasks.len()
+        ));
+    } else {
+        out.push_str(&format!("# KUMO Morning Report — {day}\n\n"));
+        out.push_str(&format!(
+            "- Ideas scanned: {ideas_count}\n- Tasks picked: {}\n\n",
+            tasks.len()
+        ));
+    }
+    for (i, t) in tasks.iter().enumerate() {
+        out.push_str(&format!(
+            "## {}. {} — `{}`\n\n- **{}**: {}\n- **{}**: {}\n- **{}**: {}\n\n",
+            i + 1,
+            t.title,
+            t.status,
+            if lang.is_fa() { "چرا" } else { "why" },
+            t.why,
+            if lang.is_fa() { "پوشه" } else { "folder" },
+            t.folder,
+            if lang.is_fa() { "منبع" } else { "source" },
+            t.source
+        ));
+        if !t.plan.is_empty() {
+            out.push_str(if lang.is_fa() {
+                "### برنامه\n"
+            } else {
+                "### Plan\n"
+            });
+            for (j, p) in t.plan.iter().enumerate() {
+                out.push_str(&format!("{}. {p}\n", j + 1));
+            }
+            out.push('\n');
+        }
+    }
+    if opts.dry_run {
+        out.push_str(if lang.is_fa() {
+            "_اجرای آزمایشی_"
+        } else {
+            "_dry run_"
+        });
+    }
+    out
+}
+
+pub fn latest_report() -> Option<(PathBuf, String)> {
+    let root = Config::home_path("dreams");
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    for d in dirs.iter().rev() {
+        let r = d.join("REPORT.md");
+        if r.exists() {
+            if let Ok(txt) = std::fs::read_to_string(&r) {
+                return Some((r, txt));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn duration_and_slug() {
+        assert_eq!(parse_duration("90m").unwrap().as_secs(), 5400);
+        assert_eq!(parse_duration("1h30m").unwrap().as_secs(), 5400);
+        assert!(parse_duration("nope").is_err());
+        assert_eq!(slugify("Add a dark mode!"), "add-a-dark-mode");
+    }
+    #[test]
+    fn scans_todo_lines() {
+        let dir = std::env::temp_dir().join(format!("kumo-dream-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("TODO.md");
+        std::fs::write(
+            &f,
+            "# Ideas\n- [ ] Add EPUB export\nTODO: Fix PDF splitter\n",
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        let mut seen = HashMap::new();
+        scan_markdown_file(&f, &mut out, &mut seen);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().any(|i| i.title.contains("EPUB")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

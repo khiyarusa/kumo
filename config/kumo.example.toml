@@ -1,0 +1,56 @@
+# KUMO configuration (English / فارسی)
+# UI language: "en" or "fa"
+language = "en"
+# Target translation language. Persian ("fa") gets the full colloquial KUMO style.
+target_language = "fa"
+
+[ai]
+# Any OpenAI-compatible endpoint works (DeepSeek, OpenRouter, OpenAI, local vLLM/Ollama, ...)
+base_url = "https://api.deepseek.com/v1"
+api_key = ""
+model = "deepseek-chat"
+# Optional multimodal model used to read bubbles/OCR from page images. Leave empty if unused.
+vision_model = ""
+temperature = 0.4
+max_tokens = 8192
+timeout_secs = 240
+vision_max_side = 1100
+
+[style]
+tone = "colloquial"
+review = false
+# Extra series-specific style rules (list of strings)
+extra_rules = []
+# Glossary applied to every translation (source = target)
+[style.glossary]
+# "Dungeon" = "سیاه‌چاله"
+# "Solo Leveling" = "سولو لولینگ"
+
+[render]
+quality = 92
+max_width = 900
+end_page = true
+# Optional custom fonts (family names). Empty = bundled fonts.
+font_normal = ""
+font_display = ""
+font_nastaliq = ""
+
+[branding]
+team_name = "KUMO"
+channel = "@KUMOMANGWA"
+creator = "@Mozrd"
+end_page_title = "به ما بپیوندید"
+end_page_image = ""
+end_page_note = ""
+
+[dream]
+# Workspace scanned for TODO / IDEAS / NOTES files (empty = current directory)
+workspace = ""
+max_tasks = 4
+run_minutes = 45
+use_ai_picker = true
+agent_command = ""
+sources = []
+
+[ui]
+port = 8787
