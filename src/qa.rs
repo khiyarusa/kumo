@@ -2,11 +2,14 @@
 //! overlong/too-short bubbles, accidental duplicates and leftover English before release.
 //! Issues are sent back to the model for targeted repair (when quality mode allows it).
 
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
 use crate::config::Config;
-use crate::model::Bubble;
+use crate::glossary::GlossaryFile;
+use crate::model::{parse_annotations, Bubble};
 use crate::util::collapse_ws;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -334,6 +337,150 @@ pub fn summarize(issues: &[QaIssue]) -> String {
         .join(", ")
 }
 
+/// Full QA report over one cache/annotation path (for CLI `kumo qa` and MCP `kumo_qa`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QaDetail {
+    pub file: String,
+    pub index: usize,
+    pub kind: String,
+    pub source: String,
+    pub translation: String,
+    pub issue_kind: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct QaReport {
+    pub pages: usize,
+    pub bubbles: usize,
+    pub issues: usize,
+    pub by_kind: BTreeMap<String, usize>,
+    pub details: Vec<QaDetail>,
+}
+
+fn annotation_files(path: &Path) -> Result<Vec<PathBuf>> {
+    if path.is_file() {
+        return Ok(vec![path.to_path_buf()]);
+    }
+    if !path.is_dir() {
+        bail!("path not found: {}", path.display());
+    }
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in walkdir::WalkDir::new(path)
+        .max_depth(5)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+    {
+        let p = entry.path();
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        if p.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        // prefer obvious annotation/cache locations; still accept any JSON with a bubbles array
+        let parent_ok = p
+            .parent()
+            .map(|d| {
+                let n = d.file_name().and_then(|x| x.to_str()).unwrap_or("");
+                matches!(n, "annotations" | "_cache")
+            })
+            .unwrap_or(false)
+            || p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.ends_with(".annotations.json") || n.ends_with(".kumo.json"))
+                .unwrap_or(false);
+        if !parent_ok {
+            // fall back to content check for sidecar files
+            if let Ok(txt) = std::fs::read_to_string(p) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                    if v.get("bubbles").and_then(|b| b.as_array()).is_some() {
+                        files.push(p.to_path_buf());
+                    }
+                }
+            }
+            continue;
+        }
+        files.push(p.to_path_buf());
+    }
+    files.sort();
+    files.dedup();
+    // keep only annotation JSONs (skip e.g. report/config files in _cache dirs)
+    let mut out = Vec::new();
+    for f in files {
+        if let Ok(txt) = std::fs::read_to_string(&f) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                if v.get("bubbles").and_then(|b| b.as_array()).is_some() {
+                    out.push(f);
+                }
+            }
+        }
+    }
+    if out.len() > 300 {
+        out.truncate(300);
+    }
+    Ok(out)
+}
+
+/// Run QA over cached annotations / sidecar JSON under `path`. Auto-merges a nearby
+/// `glossary.toml` (or an explicit glossary file) so glossary checks use the series rules.
+pub fn check_path(cfg: &Config, path: &Path, glossary_file: Option<&Path>) -> Result<QaReport> {
+    let mut cfg = cfg.clone();
+    if let Some(gp) = crate::glossary::find_glossary(path, None, glossary_file) {
+        if gp.is_file() {
+            if let Ok(g) = GlossaryFile::load(&gp) {
+                crate::glossary::merge_into_config(&mut cfg, &g);
+            }
+        }
+    }
+    let files = annotation_files(path)?;
+    if files.is_empty() {
+        bail!(
+            "no annotation caches or sidecar JSON files found under {} (run kumo translate --annotations-only first or pass an output folder)",
+            path.display()
+        );
+    }
+    let mut report = QaReport::default();
+    for f in files {
+        let Ok(txt) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else {
+            continue;
+        };
+        let bubbles = parse_annotations(&v);
+        if bubbles.is_empty() {
+            continue;
+        }
+        report.pages += 1;
+        report.bubbles += bubbles.len();
+        let issues = check_bubbles(&bubbles, &cfg);
+        let file_label = f
+            .strip_prefix(path)
+            .unwrap_or(&f)
+            .to_string_lossy()
+            .to_string();
+        for is in issues {
+            *report.by_kind.entry(is.kind.clone()).or_insert(0) += 1;
+            let b = bubbles.get(is.index);
+            report.details.push(QaDetail {
+                file: file_label.clone(),
+                index: is.index,
+                kind: b
+                    .map(|b| b.effective_kind().to_string())
+                    .unwrap_or_default(),
+                source: b.map(|b| b.text.clone()).unwrap_or_default(),
+                translation: b.map(|b| b.translation().to_string()).unwrap_or_default(),
+                issue_kind: is.kind,
+                detail: is.detail,
+            });
+        }
+    }
+    report.issues = report.details.len();
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,6 +588,31 @@ mod tests {
             "speech",
         )];
         assert!(check_bubbles(&ok, &cfg).is_empty());
+    }
+    #[test]
+    fn qa_check_path_reports_issues_with_glossary() {
+        let dir = std::env::temp_dir().join(format!("kumo-qa-path-{}", std::process::id()));
+        let cache = dir.join("out/_cache/annotations");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(
+            dir.join("out/glossary.toml"),
+            "series = \"T\"\n[terms]\n\"aura\" = \"اورا\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            cache.join("001.annotations.json"),
+            r#"{"bubbles":[{"type":"speech","text":"The aura is strong!","translated":"انرژی قویه!","bbox":[0,0,500,500]}]}"#,
+        )
+        .unwrap();
+        let rep = check_path(&Config::default(), &dir.join("out"), None).unwrap();
+        assert_eq!(rep.pages, 1);
+        assert_eq!(rep.issues, 1);
+        assert_eq!(rep.by_kind["glossary_missing"], 1);
+        assert_eq!(
+            rep.details[0].file,
+            "_cache/annotations/001.annotations.json"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn glossary_source_matching_respects_word_boundaries() {

@@ -14,6 +14,17 @@ Done in v0.3.0:
 - [x] Interactive TUI menu + `kumo studio` (auto-open browser) + native file pickers + Windows installer
 - [x] Natural page sorting and junk-file filtering
 
+Done in v0.4.0:
+- [x] Multi-stage translation quality engine (fast/balanced/high/ultra) + fidelity audit + critique/revise + QA repair
+- [x] Story bible (`story-bible.md`) generation & auto-discovery
+- [x] `--translate-only`, Persian orthography polish, MCP quality args, ch135 benchmark vs legacy
+
+Done in v0.5.0:
+- [x] Back-translation verification in ultra mode
+- [x] Dashboard Translation editor & learning + `kumo learn` / `kumo_qa` CLI + MCP tools
+- [x] Parallel vision prefetch + recursive slice splitting + annotation sanitizer
+- [x] PDF bookmarks/outlines for novels, zero-copy CBZ, GIF/BMP/TIFF inputs
+
 Next candidates:
 - [ ] Copy illustrations from input EPUBs into the translated EPUB and match image anchors
 - [ ] PDF outline/bookmarks + clickable TOC for novels (`/Outlines`)

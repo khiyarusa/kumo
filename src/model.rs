@@ -48,21 +48,55 @@ impl Bubble {
     }
 }
 
+/// Clean up annotation lists coming from vision models or external OCR tools:
+/// normalise reversed/clamped boxes, drop degenerate entries, clamp rotation and bubble kinds.
+pub fn sanitize_bubbles(bubbles: &mut Vec<Bubble>) {
+    bubbles.retain_mut(|b| {
+        let mut x0 = b.bbox[0].min(b.bbox[2]);
+        let mut x1 = b.bbox[0].max(b.bbox[2]);
+        let mut y0 = b.bbox[1].min(b.bbox[3]);
+        let mut y1 = b.bbox[1].max(b.bbox[3]);
+        if !x0.is_finite() || !x1.is_finite() || !y0.is_finite() || !y1.is_finite() {
+            return false;
+        }
+        x0 = x0.clamp(0.0, 1000.0);
+        x1 = x1.clamp(0.0, 1000.0);
+        y0 = y0.clamp(0.0, 1000.0);
+        y1 = y1.clamp(0.0, 1000.0);
+        b.bbox = [x0, y0, x1, y1];
+        if x1 - x0 < 4.0 || y1 - y0 < 3.0 {
+            return false;
+        }
+        if !b.rotation.is_finite() {
+            b.rotation = 0.0;
+        }
+        b.rotation = b.rotation.clamp(-45.0, 45.0);
+        b.kind = b.effective_kind().to_string();
+        b.text = b.text.trim().to_string();
+        b.translated = b
+            .translated
+            .take()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        !(b.text.is_empty() && b.translated.is_none()) && !b.skip
+    });
+}
+
 /// Parse either `{"bubbles":[...]}` or a bare `[...]` array.
 pub fn parse_annotations(v: &serde_json::Value) -> Vec<Bubble> {
-    if let Some(arr) = v.as_array() {
-        return arr
-            .iter()
+    let mut bubbles: Vec<Bubble> = if let Some(arr) = v.as_array() {
+        arr.iter()
             .filter_map(|x| serde_json::from_value::<Bubble>(x.clone()).ok())
-            .collect();
-    }
-    if let Some(arr) = v.get("bubbles").and_then(|b| b.as_array()) {
-        return arr
-            .iter()
+            .collect()
+    } else if let Some(arr) = v.get("bubbles").and_then(|b| b.as_array()) {
+        arr.iter()
             .filter_map(|x| serde_json::from_value::<Bubble>(x.clone()).ok())
-            .collect();
-    }
-    Vec::new()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    sanitize_bubbles(&mut bubbles);
+    bubbles
 }
 
 /// Style bucket for typography & colour.
@@ -148,10 +182,33 @@ mod tests {
         let b = parse_annotations(&v);
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].effective_kind(), "speech");
-        let wrapped: serde_json::Value =
-            serde_json::from_str(r#"{"bubbles":[{"text":"Yo","bbox":[1,2,3,4],"type":"shout"}]}"#)
-                .unwrap();
+        let wrapped: serde_json::Value = serde_json::from_str(
+            r#"{"bubbles":[{"text":"Yo","bbox":[10,20,300,400],"type":"shout"}]}"#,
+        )
+        .unwrap();
         assert_eq!(parse_annotations(&wrapped)[0].effective_kind(), "shout");
+    }
+    #[test]
+    fn sanitizer_fixes_boxes_and_drops_junk() {
+        let raw = r#"[
+          {"type":"SPEECH","text":"  Hello  ","bbox":[900,800,100,50],"rotation":99},
+          {"type":"speech","text":"tiny","bbox":[10,10,12,11]},
+          {"type":"speech","text":"   ","bbox":[0,0,100,100]},
+          {"type":"weird","text":"Hi","bbox":[100,100,500,400],"angle":"bad"},
+          {"type":"speech","text":"Kept text","bbox":[-20,100,300,1200],"translation":"  سلام  "}
+        ]"#;
+        let v: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let b = parse_annotations(&v);
+        assert_eq!(b.len(), 2, "{b:?}");
+        assert_eq!(b[0].kind, "speech");
+        assert_eq!(b[0].text, "Hello");
+        assert_eq!(&b[0].bbox[..2], &[100.0, 50.0]);
+        assert_eq!(&b[0].bbox[2..], &[900.0, 800.0]);
+        assert_eq!(b[0].rotation, 45.0);
+        assert_eq!(b[1].kind, "speech"); // unknown kind normalised
+        assert_eq!(&b[1].bbox[..2], &[0.0, 100.0]);
+        assert_eq!(&b[1].bbox[2..], &[300.0, 1000.0]);
+        assert_eq!(b[1].translation(), "سلام");
     }
     #[test]
     fn sidecar_accepts_common_aliases() {

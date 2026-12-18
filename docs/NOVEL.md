@@ -38,7 +38,8 @@ Very long paragraphs are split at sentence boundaries (≈900 characters) so the
 - **Translation memory**: paragraph lookups use kind `novel`, titles use kind `novel-title`; repeated paragraphs/titles across chapters/books are reused without AI calls. New translations are written back to `~/.kumo/tm.json` (never in `--mock`).
 - **Batching**: paragraphs are grouped (~5,200 chars / ≤14 paragraphs) and translated as a JSON array; a failed batch is automatically split in half recursively, so one stubborn batch never fails the whole chapter. Invalid replies trigger corrective retries.
 - **Titles**: book + chapter titles are translated together in a single AI request and cached/reused through the TM.
-- **Optional review** (`style.review = true`): a second senior-editor pass polishes every batch.
+- **Quality modes** (`--quality fast|balanced|high|ultra` or `[style].quality`): balanced adds QA + paragraph repair; high adds a senior-editor review pass; ultra adds critique/revise and a second QA round. Story bible (`story-bible.md`) and next-paragraph look-ahead context are always used when available.
+- **Optional review** (`style.review = true`): forces the editor pass in any mode.
 - **Resumable cache**: `_cache/novel/ch-0001.json` stores source/translation pairs per chapter; with `--force` they are ignored. Unchanged paragraphs are reused even if the book is edited.
 - **Mock mode** (`--mock`): no API calls (known demo phrases are translated, other paragraphs kept); useful for trying layouts offline.
 
@@ -64,7 +65,7 @@ author = ""
 
 | Format | File | Details |
 | --- | --- | --- |
-| `pdf` | `<name>-fa.pdf` | A4 PDF (`595pt` wide) built from high-resolution rendered pages. Procedural aura cover (title in Nastaliq, author, KUMO branding) unless `cover = false`; chapter label + heading, accent divider, justified-feeling right-aligned RTL prose, `❖` scene breaks, page numbers, small running chapter header on continuation pages. |
+| `pdf` | `<name>-fa.pdf` | A4 PDF (`595pt` wide) built from high-resolution rendered pages. Procedural aura cover (title in Nastaliq, author, KUMO branding) unless `cover = false`; chapter label + heading, accent divider, right-aligned RTL prose, `❖` scene breaks, page numbers, running chapter header, and **clickable PDF bookmarks/outline** for every chapter (Unicode titles, opens the reader TOC). |
 | `epub` | `<name>-fa.epub` | EPUB 3: first zip entry `mimetype` stored, `META-INF/container.xml`, OPF metadata (title, author, `dc:language`, modified date, deterministic UUID), `nav.xhtml` + `toc.ncx`, per-chapter XHTML, embedded **Vazirmatn Regular/Bold**, RTL CSS, justified paragraphs, cover image + cover page. |
 | `md` | `<name>-fa.md` | Clean Markdown for editing/LLMs: `# title`, `> author`, `## chapter`, paragraphs, `* * *` breaks. |
 | `txt` | `<name>-fa.txt` | Plain text, same structure. |

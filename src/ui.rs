@@ -20,6 +20,8 @@ use crate::i18n::{tr, Lang};
 use crate::novel;
 use crate::pipeline;
 use crate::text::{FONT_LALEZAR, FONT_VAZIR_REGULAR};
+use crate::tm::TranslationMemory;
+use crate::util::write_atomic_str;
 
 struct Job {
     kind: String,
@@ -243,6 +245,9 @@ fn apply_config_patch(cfg: &mut Config, v: &Value) -> Result<()> {
         }
         if let Some(n) = ai.get("vision_max_side").and_then(|x| x.as_u64()) {
             cfg.ai.vision_max_side = n.clamp(480, 2400) as u32;
+        }
+        if let Some(n) = ai.get("vision_concurrency").and_then(|x| x.as_u64()) {
+            cfg.ai.vision_concurrency = n.clamp(1, 4) as u32;
         }
     }
     if let Some(st) = v.get("style") {
@@ -529,6 +534,73 @@ fn spawn_job(
         },
     );
     Ok(id)
+}
+
+fn has_bubbles_array(p: &Path) -> bool {
+    std::fs::read_to_string(p)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.get("bubbles").and_then(|b| b.as_array()).map(|_| ()))
+        .is_some()
+}
+
+/// Resolve an editor target to (allowed directory, sorted annotation files).
+fn collect_editor_files(path: &Path) -> std::result::Result<(PathBuf, Vec<PathBuf>), String> {
+    if path.is_file() {
+        if path.extension().and_then(|e| e.to_str()) == Some("json") && has_bubbles_array(path) {
+            let dir = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("."));
+            return Ok((dir, vec![path.to_path_buf()]));
+        }
+        return Err(format!("not an annotation JSON file: {}", path.display()));
+    }
+    if !path.is_dir() {
+        return Err(format!("path not found: {}", path.display()));
+    }
+    let candidates = [
+        path.join("_cache").join("annotations"),
+        path.join("annotations"),
+        path.to_path_buf(),
+    ];
+    for dir in candidates {
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.is_file()
+                            && p.extension().and_then(|e| e.to_str()) == Some("json")
+                            && has_bubbles_array(p)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort();
+        if !files.is_empty() {
+            return Ok((dir, files));
+        }
+    }
+    Err(format!(
+        "no annotation cache found under {} (expected _cache/annotations/*.json)",
+        path.display()
+    ))
+}
+
+fn annotation_kind(v: Option<&str>) -> &'static str {
+    match v.unwrap_or("").trim().to_lowercase().as_str() {
+        "narration" => "narration",
+        "thought" => "thought",
+        "system" => "system",
+        "sfx" => "sfx",
+        "shout" => "shout",
+        _ => "speech",
+    }
 }
 
 fn handle(state: Arc<State>, mut request: tiny_http::Request) {
@@ -1177,6 +1249,213 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
             }
         }
         let _ = request.respond(resp);
+        return;
+    }
+    if method == "POST" && path == "/api/editor/load" {
+        let body = read_body(&mut request);
+        let v: Value = serde_json::from_str(&body).unwrap_or_default();
+        let raw_path = v.get("path").and_then(|s| s.as_str()).unwrap_or("").trim();
+        if raw_path.is_empty() {
+            respond_json(
+                request,
+                400,
+                &json!({"ok": false, "error": "path is required"}),
+            );
+            return;
+        }
+        let target = PathBuf::from(raw_path);
+        match collect_editor_files(&target) {
+            Ok((dir, files)) => {
+                let mut out_files: Vec<Value> = Vec::new();
+                let mut total = 0usize;
+                for f in files.iter().take(80) {
+                    let Ok(txt) = std::fs::read_to_string(f) else {
+                        continue;
+                    };
+                    let Ok(val) = serde_json::from_str::<Value>(&txt) else {
+                        continue;
+                    };
+                    let Some(arr) = val.get("bubbles").and_then(|b| b.as_array()) else {
+                        continue;
+                    };
+                    let mut bubbles: Vec<Value> = Vec::new();
+                    for (i, item) in arr.iter().enumerate() {
+                        let source = item.get("text").and_then(|x| x.as_str()).unwrap_or("");
+                        let translation = item
+                            .get("translated")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("");
+                        let kind = annotation_kind(item.get("type").and_then(|x| x.as_str()));
+                        bubbles.push(json!({
+                            "i": i, "type": kind, "source": source, "translation": translation
+                        }));
+                        total += 1;
+                    }
+                    let name = f
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    out_files.push(json!({"file": name, "bubbles": bubbles}));
+                }
+                respond_json(
+                    request,
+                    200,
+                    &json!({
+                        "ok": true,
+                        "path": dir.display().to_string(),
+                        "target_language": cfg.target_language,
+                        "total": total,
+                        "files": out_files
+                    }),
+                );
+            }
+            Err(e) => respond_json(request, 200, &json!({"ok": false, "error": e})),
+        }
+        return;
+    }
+    if method == "POST" && path == "/api/editor/save" {
+        let body = read_body(&mut request);
+        let v: Value = serde_json::from_str(&body).unwrap_or_default();
+        let raw_path = v.get("path").and_then(|s| s.as_str()).unwrap_or("").trim();
+        if raw_path.is_empty() {
+            respond_json(
+                request,
+                400,
+                &json!({"ok": false, "error": "path is required"}),
+            );
+            return;
+        }
+        let edits = v
+            .get("edits")
+            .and_then(|e| e.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let target = PathBuf::from(raw_path);
+        let (_dir, files) = match collect_editor_files(&target) {
+            Ok(x) => x,
+            Err(e) => {
+                respond_json(request, 200, &json!({"ok": false, "error": e}));
+                return;
+            }
+        };
+        // group edits by file
+        let mut grouped: std::collections::BTreeMap<String, Vec<(usize, String, String)>> =
+            std::collections::BTreeMap::new();
+        for e in &edits {
+            let file = e.get("file").and_then(|x| x.as_str()).unwrap_or("");
+            let idx = e.get("i").and_then(|x| x.as_u64()).unwrap_or(u64::MAX) as usize;
+            let source = e
+                .get("source")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let tr = e
+                .get("translation")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            if file.contains('/') || file.contains('\\') || file.contains("..") || file.is_empty() {
+                continue;
+            }
+            grouped
+                .entry(file.to_string())
+                .or_default()
+                .push((idx, source, tr));
+        }
+        let mut tm = TranslationMemory::open_default();
+        let mut updated = 0usize;
+        let mut skipped = 0usize;
+        let mut touched: Vec<String> = Vec::new();
+        for (fname, list) in grouped {
+            let Some(fp) = files
+                .iter()
+                .find(|f| f.file_name().and_then(|n| n.to_str()) == Some(fname.as_str()))
+            else {
+                skipped += list.len();
+                continue;
+            };
+            let Ok(txt) = std::fs::read_to_string(fp) else {
+                skipped += list.len();
+                continue;
+            };
+            let Ok(mut val) = serde_json::from_str::<Value>(&txt) else {
+                skipped += list.len();
+                continue;
+            };
+            let Some(arr) = val.get_mut("bubbles").and_then(|b| b.as_array_mut()) else {
+                skipped += list.len();
+                continue;
+            };
+            let mut file_changed = false;
+            for (idx, source, tr) in list {
+                let Some(item) = arr.get_mut(idx) else {
+                    skipped += 1;
+                    continue;
+                };
+                let current_src = item
+                    .get("text")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if current_src != source.trim() {
+                    skipped += 1; // file changed underneath; never overwrite the wrong line
+                    continue;
+                }
+                let kind = annotation_kind(item.get("type").and_then(|x| x.as_str()));
+                let tr_trim = tr.trim().to_string();
+                if let Some(obj) = item.as_object_mut() {
+                    if tr_trim.is_empty() {
+                        obj.remove("translated");
+                    } else {
+                        obj.insert("translated".into(), Value::String(tr_trim.clone()));
+                    }
+                }
+                if !tr_trim.is_empty() && !current_src.eq_ignore_ascii_case(&tr_trim) {
+                    tm.insert(
+                        &current_src,
+                        &tr_trim,
+                        kind,
+                        &cfg.target_language,
+                        "dashboard",
+                    );
+                }
+                updated += 1;
+                file_changed = true;
+            }
+            if file_changed {
+                let pretty = match serde_json::to_string_pretty(&val) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        respond_json(request, 500, &json!({"ok": false, "error": e.to_string()}));
+                        return;
+                    }
+                };
+                if let Err(e) = write_atomic_str(fp, &pretty) {
+                    respond_json(
+                        request,
+                        500,
+                        &json!({"ok": false, "error": format!("saving {}: {e}", fp.display())}),
+                    );
+                    return;
+                }
+                touched.push(fname);
+            }
+        }
+        let tm_entries = tm.len();
+        if let Err(e) = tm.save() {
+            respond_json(
+                request,
+                200,
+                &json!({"ok": false, "error": format!("saving translation memory: {e}")}),
+            );
+            return;
+        }
+        respond_json(
+            request,
+            200,
+            &json!({"ok": true, "updated": updated, "skipped": skipped, "files": touched, "tm_entries": tm_entries}),
+        );
         return;
     }
     if method == "POST" && path == "/api/jobs/open" {

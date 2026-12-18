@@ -16,8 +16,10 @@ use crate::doctor::collect_report;
 use crate::dream;
 use crate::glossary::{self, GlossaryFile};
 use crate::i18n::Lang;
+use crate::learn;
 use crate::novel::{self, NovelOptions};
 use crate::pipeline::{self, SeriesOptions, TranslateOptions};
+use crate::qa;
 use crate::tm::{self, TranslationMemory};
 
 pub struct McpServer {
@@ -251,6 +253,21 @@ pub fn tool_defs() -> Vec<Value> {
                 "language": {"type": "string", "description": "Reply language: en | fa (default: UI language)."}
             }),
             &["prompt"],
+        ),
+        tool(
+            "kumo_qa",
+            "Run heuristic translation QA (free, no AI calls) over cached annotations or sidecar JSON files: untranslated lines, missing Persian, missing glossary terms, dropped numbers, leftover English, length anomalies, duplicates. Returns a JSON report with per-line issues. Read-only.",
+            json!({
+                "input": {"type": "string", "description": "Output folder or directory/file containing annotation caches or sidecar JSON."},
+                "glossary": {"type": "string", "description": "Optional explicit glossary.toml (otherwise auto-discovered)."}
+            }),
+            &["input"],
+        ),
+        tool(
+            "kumo_learn",
+            "Learn translations from existing/edited annotation caches, sidecars or novel chapter caches into the persistent translation memory so future runs reuse them without AI calls. Writes ~/.kumo/tm.json.",
+            json!({"path": {"type": "string", "description": "Output folder, chapter folder or cache directory to scan."}}),
+            &["path"],
         ),
     ]
 }
@@ -639,6 +656,21 @@ fn call_tool(server: &McpServer, name: &str, a: &Value) -> Result<(String, bool)
                 false,
             ))
         }
+        "kumo_qa" => {
+            let (cfg, _) = cfg_of(server)?;
+            let input =
+                arg_str(a, "input").ok_or_else(|| anyhow!("missing required argument: input"))?;
+            let gp = arg_str(a, "glossary").map(PathBuf::from);
+            let report = qa::check_path(&cfg, Path::new(&input), gp.as_deref())?;
+            Ok((serde_json::to_string_pretty(&report)?, false))
+        }
+        "kumo_learn" => {
+            let (cfg, _) = cfg_of(server)?;
+            let path =
+                arg_str(a, "path").ok_or_else(|| anyhow!("missing required argument: path"))?;
+            let rep = learn::learn_from_path(&cfg, Path::new(&path))?;
+            Ok((serde_json::to_string_pretty(&rep)?, false))
+        }
         other => Err(anyhow!("unknown tool: {other}")),
     }
 }
@@ -803,6 +835,8 @@ mod tests {
             "kumo_series",
             "kumo_tm_search",
             "kumo_dream_plan",
+            "kumo_qa",
+            "kumo_learn",
         ] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }

@@ -565,6 +565,92 @@ fn critique_chunk(
     Ok(changed)
 }
 
+/// Round-trip verification (ultra): translate the current Persian lines back to literal English
+/// without looking at the source, then compare with the original English to detect hidden meaning
+/// drift (added/omitted details, wrong subject, tense, negation, numbers, altered nuance).
+fn backtranslation_verify_chunk(
+    client: &AiClient,
+    base_system: &str,
+    bubbles: &mut [Bubble],
+    chunk: &[usize],
+    cfg: &Config,
+    log: &dyn Fn(&str),
+) -> Result<usize> {
+    let bt_input: Vec<Value> = chunk
+        .iter()
+        .map(|&i| json!({"i": i, "text": bubbles[i].translation()}))
+        .collect();
+    let bt_prompt = "You are a precise literal translator. Translate each line back into plain English, preserving its meaning exactly and literally: keep names, numbers, tense, negation, who-did-what and implied nuance; do not improve, embellish, censor or explain. Return ONLY a valid JSON array of strings with exactly the same length and order as the input array. No markdown, no commentary.";
+    let bt_msgs = vec![
+        msg_system(bt_prompt),
+        msg_user(serde_json::to_string(&bt_input)?),
+    ];
+    let bt_content = client.chat_with(&bt_msgs, 0.1, cfg.ai.max_tokens)?;
+    let backs = parse_translation_array(&bt_content, chunk.len(), chunk)?;
+    let back_map: std::collections::HashMap<usize, String> = backs.into_iter().collect();
+    let verify_input: Vec<Value> = chunk
+        .iter()
+        .filter_map(|&i| {
+            back_map.get(&i).map(|bt| {
+                json!({
+                    "i": i,
+                    "source": bubbles[i].text,
+                    "back_translation": bt,
+                    "translation": bubbles[i].translation()
+                })
+            })
+        })
+        .collect();
+    if verify_input.is_empty() {
+        return Ok(0);
+    }
+    let prompt = format!(
+        "{base_system}\nYou are a meticulous back-translation verifier for manga/manhwa localization. For each item compare SOURCE (the original English) with BACK_TRANSLATION (a literal English rendering of the current Persian translation) and the current Persian TRANSLATION. If SOURCE and BACK_TRANSLATION differ in meaning — missing or added information, wrong subject/object, wrong tense or negation, wrong numbers or singular/plural, reversed logic, or a changed nuance/joke point — the Persian line has a problem. For every problematic line return its index \"i\" and a corrected Persian translation that fixes the drift while keeping the existing style, register, glossary and story-bible voices. Leave faithful lines out. Return ONLY a JSON array of objects like {{\"i\": 12, \"text\": \"...\"}}. If there is no meaning drift return []."
+    );
+    let msgs = vec![
+        msg_system(&prompt),
+        msg_user(serde_json::to_string(&verify_input)?),
+    ];
+    let content = client.chat_with(&msgs, 0.15, cfg.ai.max_tokens)?;
+    let v = extract_json(&content).unwrap_or(Value::Array(Vec::new()));
+    let mut changed = 0usize;
+    if let Some(arr) = v.as_array() {
+        for item in arr {
+            let Some(idx) = item
+                .get("i")
+                .or_else(|| item.get("id"))
+                .and_then(|n| n.as_u64())
+                .map(|n| n as usize)
+            else {
+                continue;
+            };
+            let Some(text) = item
+                .get("text")
+                .or_else(|| item.get("translation"))
+                .or_else(|| item.get("corrected"))
+                .or_else(|| item.get("fix"))
+                .and_then(|t| t.as_str())
+            else {
+                continue;
+            };
+            if idx >= bubbles.len() || !chunk.contains(&idx) {
+                continue;
+            }
+            let polished = polish_output(text, cfg);
+            if !polished.is_empty() && polished != bubbles[idx].translation() {
+                bubbles[idx].translated = Some(polished);
+                changed += 1;
+            }
+        }
+    }
+    log(&format!(
+        "back-translation check: corrected {} of {} line(s)",
+        changed,
+        chunk.len()
+    ));
+    Ok(changed)
+}
+
 /// Targeted repair of QA issues; only flagged bubbles are sent, with their exact problems.
 fn repair_bubbles(
     client: &AiClient,
@@ -742,6 +828,16 @@ pub fn translate_bubbles(
             for chunk in todo.chunks(chunk_size) {
                 if let Err(e) = critique_chunk(&client, &base_system, bubbles, chunk, cfg, log) {
                     log(&format!("ultra critique skipped for a chunk: {e}"));
+                }
+            }
+        }
+        // 4b) back-translation verification & fix (ultra, non-English targets)
+        if quality == "ultra" && !cfg.target_language.trim().to_lowercase().starts_with("en") {
+            for chunk in todo.chunks(chunk_size) {
+                if let Err(e) =
+                    backtranslation_verify_chunk(&client, &base_system, bubbles, chunk, cfg, log)
+                {
+                    log(&format!("back-translation check skipped for a chunk: {e}"));
                 }
             }
         }

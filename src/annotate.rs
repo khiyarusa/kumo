@@ -85,6 +85,153 @@ fn overlaps(a: &[f32; 4], b: &[f32; 4]) -> f32 {
     inter / area_a.min(area_b).max(1.0)
 }
 
+/// Map slice-local 0..1000 boxes to full-page 0..1000 boxes and drop tiny fragments.
+fn map_slice_bubbles(bubbles: Vec<Bubble>, y0: u32, slice_h: u32, page_h: u32) -> Vec<Bubble> {
+    let sh = slice_h as f32;
+    let ph = page_h.max(1) as f32;
+    let mut out = Vec::new();
+    for mut b in bubbles {
+        if b.text.trim().is_empty() {
+            continue;
+        }
+        let (bx0, bx1) = (b.bbox[0].clamp(0.0, 1000.0), b.bbox[2].clamp(0.0, 1000.0));
+        let (by0, by1) = (b.bbox[1].clamp(0.0, 1000.0), b.bbox[3].clamp(0.0, 1000.0));
+        if bx1 - bx0 < 8.0 || by1 - by0 < 6.0 {
+            continue;
+        }
+        let full_y0 = (y0 as f32 + by0 / 1000.0 * sh) / ph * 1000.0;
+        let full_y1 = (y0 as f32 + by1 / 1000.0 * sh) / ph * 1000.0;
+        b.bbox = [
+            bx0,
+            full_y0.clamp(0.0, 1000.0),
+            bx1,
+            full_y1.clamp(0.0, 1000.0),
+        ];
+        out.push(b);
+    }
+    out
+}
+
+fn is_duplicate_bubble(out: &[Bubble], b: &Bubble) -> bool {
+    out.iter().any(|o| {
+        let same_text = o.text.trim().eq_ignore_ascii_case(b.text.trim());
+        let ov = overlaps(&o.bbox, &b.bbox);
+        let cx1 = (o.bbox[0] + o.bbox[2]) / 2.0;
+        let cy1 = (o.bbox[1] + o.bbox[3]) / 2.0;
+        let cx2 = (b.bbox[0] + b.bbox[2]) / 2.0;
+        let cy2 = (b.bbox[1] + b.bbox[3]) / 2.0;
+        let close = ((cx1 - cx2).powi(2) + (cy1 - cy2).powi(2)).sqrt() < 80.0;
+        (same_text && (ov > 0.15 || close)) || ov > 0.72
+    })
+}
+
+/// Analyse one logical slice (full-page coordinates returned). If the model keeps failing on a
+/// tall slice, split it into two overlapping halves recursively instead of failing the chapter.
+#[allow(clippy::too_many_arguments)]
+fn analyze_slice(
+    client: &AiClient,
+    cfg: &Config,
+    img: &DynamicImage,
+    w: u32,
+    y0: u32,
+    y1: u32,
+    label: &str,
+    depth: u32,
+    log: &dyn Fn(&str),
+) -> Result<Vec<Bubble>> {
+    let h = img.height();
+    let slice = img.crop_imm(0, y0, w, y1 - y0);
+    let data_url = to_jpeg_data_url(
+        &DynamicImage::ImageRgba8(slice.to_rgba8()),
+        cfg.ai.vision_max_side,
+        88,
+    )?;
+    log(&format!("vision slice {label}: y={y0}..{y1}"));
+    let mut msgs = vec![
+        msg_system(vision_prompt()),
+        msg_user_vision(
+            &format!("Read this manga page slice (part {label}) and return the JSON."),
+            &data_url,
+        ),
+    ];
+    let mut bubbles: Vec<Bubble> = Vec::new();
+    let mut last_err: Option<anyhow::Error> = None;
+    let mut parsed_ok = false;
+    for attempt in 0..3 {
+        match client.chat(&msgs) {
+            Ok(content) => match extract_json(&content) {
+                Ok(v) if v.is_array() || v.get("bubbles").is_some() => {
+                    bubbles = parse_annotations(&v);
+                    parsed_ok = true;
+                    break;
+                }
+                Ok(_) => {
+                    last_err = Some(anyhow::anyhow!("vision reply JSON had no bubbles array"));
+                    if attempt < 2 {
+                        msgs.push(json!({"role": "assistant", "content": content}));
+                        msgs.push(crate::ai::msg_user(
+                            "That JSON was not in the required shape. Reply with ONLY {\"bubbles\":[...]} using the exact schema, no markdown or commentary.",
+                        ));
+                    }
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt < 2 {
+                        msgs.push(json!({"role": "assistant", "content": content}));
+                        msgs.push(crate::ai::msg_user(
+                            "That reply was not valid JSON. Reply with ONLY the JSON object {\"bubbles\":[...]}, no markdown or commentary.",
+                        ));
+                    }
+                }
+            },
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
+    }
+    if parsed_ok {
+        return Ok(map_slice_bubbles(bubbles, y0, y1 - y0, h));
+    }
+    if depth < 2 && y1 - y0 > 1400 {
+        let mid = y0 + (y1 - y0) / 2;
+        let ov = ((y1 - y0) / 8).clamp(40, 120);
+        log(&format!(
+            "vision slice {label} failed; splitting into two overlapping halves"
+        ));
+        let a = analyze_slice(
+            client,
+            cfg,
+            img,
+            w,
+            y0,
+            (mid + ov).min(y1),
+            &format!("{label}a"),
+            depth + 1,
+            log,
+        )?;
+        let b = analyze_slice(
+            client,
+            cfg,
+            img,
+            w,
+            mid.saturating_sub(ov),
+            y1,
+            &format!("{label}b"),
+            depth + 1,
+            log,
+        )?;
+        let mut merged = a;
+        for x in b {
+            if !is_duplicate_bubble(&merged, &x) {
+                merged.push(x);
+            }
+        }
+        return Ok(merged);
+    }
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("vision model returned no usable annotations")))
+        .with_context(|| format!("vision slice {label} (y={y0}..{y1})"))
+}
+
 /// Run vision AI over a page (sliced when very tall), returning full-page normalized bubbles.
 pub fn annotate_page_vision(path: &Path, cfg: &Config, log: &dyn Fn(&str)) -> Result<Vec<Bubble>> {
     let client = match AiClient::from_config(cfg, true) {
@@ -103,93 +250,11 @@ pub fn annotate_page_vision(path: &Path, cfg: &Config, log: &dyn Fn(&str)) -> Re
     let mut slice_no = 0;
     loop {
         let y1 = (y0 + slice_h).min(h);
-        let slice = img.crop_imm(0, y0, w, y1 - y0);
-        let data_url = to_jpeg_data_url(
-            &DynamicImage::ImageRgba8(slice.to_rgba8()),
-            cfg.ai.vision_max_side,
-            88,
-        )?;
         slice_no += 1;
-        log(&format!("vision slice {slice_no}: y={y0}..{y1}"));
-        let mut msgs = vec![
-            msg_system(vision_prompt()),
-            msg_user_vision(
-                &format!("Read this manga page slice (part {slice_no}) and return the JSON."),
-                &data_url,
-            ),
-        ];
-        let mut bubbles: Vec<Bubble> = Vec::new();
-        let mut last_err: Option<anyhow::Error> = None;
-        let mut parsed_ok = false;
-        for attempt in 0..3 {
-            match client.chat(&msgs) {
-                Ok(content) => match extract_json(&content) {
-                    Ok(v) if v.is_array() || v.get("bubbles").is_some() => {
-                        bubbles = parse_annotations(&v);
-                        parsed_ok = true;
-                        break;
-                    }
-                    Ok(_) => {
-                        last_err = Some(anyhow::anyhow!("vision reply JSON had no bubbles array"));
-                        if attempt < 2 {
-                            msgs.push(json!({"role": "assistant", "content": content}));
-                            msgs.push(crate::ai::msg_user(
-                                "That JSON was not in the required shape. Reply with ONLY {\"bubbles\":[...]} using the exact schema, no markdown or commentary.",
-                            ));
-                        }
-                    }
-                    Err(e) => {
-                        last_err = Some(e);
-                        if attempt < 2 {
-                            msgs.push(json!({"role": "assistant", "content": content}));
-                            msgs.push(crate::ai::msg_user(
-                                "That reply was not valid JSON. Reply with ONLY the JSON object {\"bubbles\":[...]}, no markdown or commentary.",
-                            ));
-                        }
-                    }
-                },
-                Err(e) => {
-                    last_err = Some(e);
-                }
-            }
-        }
-        if !parsed_ok {
-            return Err(last_err.unwrap_or_else(|| {
-                anyhow::anyhow!("vision model returned no usable annotations")
-            }))
-            .with_context(|| format!("vision slice {slice_no} (y={y0}..{y1})"));
-        }
-        let sh = (y1 - y0) as f32;
-        for mut b in bubbles {
-            if b.text.trim().is_empty() {
-                continue;
-            }
-            let bx0 = b.bbox[0].clamp(0.0, 1000.0);
-            let bx1 = b.bbox[2].clamp(0.0, 1000.0);
-            let by0 = b.bbox[1].clamp(0.0, 1000.0);
-            let by1 = b.bbox[3].clamp(0.0, 1000.0);
-            if bx1 - bx0 < 8.0 || by1 - by0 < 6.0 {
-                continue;
-            }
-            let full_y0 = (y0 as f32 + by0 / 1000.0 * sh) / h as f32 * 1000.0;
-            let full_y1 = (y0 as f32 + by1 / 1000.0 * sh) / h as f32 * 1000.0;
-            b.bbox = [
-                bx0,
-                full_y0.clamp(0.0, 1000.0),
-                bx1,
-                full_y1.clamp(0.0, 1000.0),
-            ];
-            let dup = out.iter().any(|o| {
-                let same_text = o.text.trim().eq_ignore_ascii_case(b.text.trim());
-                let ov = overlaps(&o.bbox, &b.bbox);
-                let cx1 = (o.bbox[0] + o.bbox[2]) / 2.0;
-                let cy1 = (o.bbox[1] + o.bbox[3]) / 2.0;
-                let cx2 = (b.bbox[0] + b.bbox[2]) / 2.0;
-                let cy2 = (b.bbox[1] + b.bbox[3]) / 2.0;
-                let close = ((cx1 - cx2).powi(2) + (cy1 - cy2).powi(2)).sqrt() < 80.0;
-                (same_text && (ov > 0.15 || close)) || ov > 0.72
-            });
-            if !dup {
+        let slice_bubbles =
+            analyze_slice(&client, cfg, &img, w, y0, y1, &slice_no.to_string(), 0, log)?;
+        for b in slice_bubbles {
+            if !is_duplicate_bubble(&out, &b) {
                 out.push(b);
             }
         }
@@ -294,4 +359,33 @@ pub fn cache_file(cache_dir: &Path, image_path: &Path) -> PathBuf {
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "page".into());
     cache_dir.join(format!("{stem}.annotations.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn slice_mapping_scales_and_drops_tiny() {
+        let mk = |y0: f32, y1: f32, x1: f32| Bubble {
+            id: None,
+            text: "hi".into(),
+            kind: "speech".into(),
+            bbox: [10.0, y0, x1, y1],
+            translated: None,
+            skip: false,
+            rotation: 0.0,
+        };
+        let mapped = map_slice_bubbles(
+            vec![mk(500.0, 600.0, 500.0), mk(0.0, 3.0, 500.0)],
+            1000,
+            1000,
+            2000,
+        );
+        assert_eq!(mapped.len(), 1);
+        assert!((mapped[0].bbox[1] - 750.0).abs() < 0.01);
+        assert!((mapped[0].bbox[3] - 800.0).abs() < 0.01);
+        let dup_a = mk(100.0, 300.0, 600.0);
+        let dup_b = mk(110.0, 310.0, 600.0);
+        assert!(is_duplicate_bubble(&[dup_a], &dup_b));
+    }
 }

@@ -19,7 +19,7 @@ use crate::ai::{extract_json, msg_system, msg_user, AiClient};
 use crate::config::{ensure_dir, Config};
 use crate::glossary::{self, GlossaryFile};
 use crate::model::Bubble;
-use crate::pdf::{encode_jpeg, write_pdf_refs, JpegPage};
+use crate::pdf::{encode_jpeg, write_pdf_refs_bookmarks, JpegPage};
 use crate::pipeline::clear_old_pages;
 use crate::qa;
 use crate::render::aura_background;
@@ -2127,7 +2127,7 @@ pub fn render_novel_pages(
     cfg: &Config,
     te: &mut TextEngine,
     log: &dyn Fn(&str),
-) -> Vec<image::RgbaImage> {
+) -> (Vec<image::RgbaImage>, Vec<(String, usize)>) {
     let w = cfg.novel.page_width.clamp(600, 3000);
     let h = cfg.novel.page_height.clamp(800, 4000);
     let margin = cfg.novel.margin.clamp(30, w.min(h) / 3) as f32;
@@ -2144,6 +2144,7 @@ pub fn render_novel_pages(
     let accent = [36u8, 44, 104, 255];
     let muted = [118u8, 112, 102, 255];
     let mut pages: Vec<image::RgbaImage> = Vec::new();
+    let mut bookmarks: Vec<(String, usize)> = Vec::new();
     if cfg.novel.cover {
         pages.push(make_cover(&doc.title, &doc.author, cfg, te, w, h, rtl));
     }
@@ -2196,6 +2197,12 @@ pub fn render_novel_pages(
         let mut img = new_page();
         page_no = pages.len();
         let chapter_first_page = page_no;
+        let bm_title = if ch.title_translated.trim().is_empty() {
+            doc.title.clone()
+        } else {
+            ch.title_translated.clone()
+        };
+        bookmarks.push((bm_title, chapter_first_page));
         let mut y = top + 12.0;
         let mut page_has_content = false;
         let running = if ch.title_translated.trim().is_empty() {
@@ -2341,7 +2348,7 @@ pub fn render_novel_pages(
         pages.push(img);
     }
     log(&format!("typeset {} novel page(s)", pages.len()));
-    pages
+    (pages, bookmarks)
 }
 
 // ---------------------------------------------------------------------------
@@ -2813,8 +2820,11 @@ pub fn run_novel_with_log(
     };
     let need_pages = formats.iter().any(|f| f == "pdf" || f == "pages");
     let mut rendered_pages: Vec<image::RgbaImage> = Vec::new();
+    let mut pdf_bookmarks: Vec<(String, usize)> = Vec::new();
     if need_pages {
-        rendered_pages = render_novel_pages(&tdoc, &cfg, &mut te, log);
+        let (pages, marks) = render_novel_pages(&tdoc, &cfg, &mut te, log);
+        rendered_pages = pages;
+        pdf_bookmarks = marks;
         record.pages = rendered_pages.len();
     }
     let quality = cfg.novel.quality.clamp(40, 100);
@@ -2840,7 +2850,7 @@ pub fn run_novel_with_log(
         let pdf_path = out_dir.join(format!("{stem}-fa.pdf"));
         let refs: Vec<&JpegPage> = encoded_pages.iter().collect();
         // A4 width 595pt (height scales proportionally to 842pt for 1240x1754 pages)
-        write_pdf_refs(&pdf_path, &refs, &tdoc.title, 595.0)?;
+        write_pdf_refs_bookmarks(&pdf_path, &refs, &tdoc.title, 595.0, &pdf_bookmarks)?;
         record.pdf = pdf_path.display().to_string();
         log(&format!("wrote PDF: {}", pdf_path.display()));
     }

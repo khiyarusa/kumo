@@ -22,6 +22,8 @@ temperature = 0.4
 max_tokens = 8192
 timeout_secs = 240
 vision_max_side = 1100
+# Parallel vision requests when pre-reading pages (1-4); 2 is a safe default
+vision_concurrency = 2
 
 [style]
 tone = "colloquial"
@@ -132,6 +134,8 @@ pub struct AiConfig {
     pub timeout_secs: u64,
     #[serde(default = "d_vision_side")]
     pub vision_max_side: u32,
+    #[serde(default = "d_vision_conc")]
+    pub vision_concurrency: u32,
 }
 fn d_base() -> String {
     "https://api.deepseek.com/v1".into()
@@ -151,6 +155,9 @@ fn d_timeout() -> u64 {
 fn d_vision_side() -> u32 {
     1100
 }
+fn d_vision_conc() -> u32 {
+    2
+}
 impl Default for AiConfig {
     fn default() -> Self {
         Self {
@@ -162,6 +169,7 @@ impl Default for AiConfig {
             max_tokens: d_max_tokens(),
             timeout_secs: d_timeout(),
             vision_max_side: d_vision_side(),
+            vision_concurrency: d_vision_conc(),
         }
     }
 }

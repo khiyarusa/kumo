@@ -7,6 +7,7 @@ mod doctor;
 mod dream;
 mod glossary;
 mod i18n;
+mod learn;
 mod mcp;
 mod model;
 mod novel;
@@ -159,6 +160,23 @@ enum Cmd {
     Stats {
         #[arg(long)]
         json: bool,
+    },
+    /// Learn translations from edited caches/sidecars into the translation memory
+    Learn {
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run the heuristic QA checks over cached annotations/sidecars (free, no AI calls)
+    Qa {
+        path: PathBuf,
+        #[arg(long)]
+        glossary: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+        /// Exit with an error if any issue is found (useful for CI / agents)
+        #[arg(long)]
+        strict: bool,
     },
     /// Translate a light novel / web novel (EPUB, TXT, MD, HTML) into Persian PDF, EPUB, MD, TXT
     Novel {
@@ -931,6 +949,111 @@ fn run() -> Result<()> {
         Cmd::Stats { json } => {
             let (_, lang) = load_cfg(&cli)?;
             run_stats(lang, *json)?;
+        }
+        Cmd::Learn { path, json } => {
+            let (cfg, lang) = load_cfg(&cli)?;
+            let rep = learn::learn_from_path(&cfg, path)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                let fa = lang.is_fa();
+                println!(
+                    "{}: {} {}, {} {}, {} {} {}",
+                    if fa {
+                        "یادگیری از کش‌ها"
+                    } else {
+                        "Learned from caches"
+                    },
+                    rep.annotation_files,
+                    if fa {
+                        "فایل حباب"
+                    } else {
+                        "annotation file(s)"
+                    },
+                    rep.novel_files,
+                    if fa {
+                        "فایل رمان"
+                    } else {
+                        "novel file(s)"
+                    },
+                    rep.pairs_found,
+                    if fa { "جفت" } else { "pair(s)" },
+                    if fa { "پردازش شد" } else { "processed" }
+                );
+                println!(
+                    "  {}: {}   {}: {}",
+                    if fa {
+                        "به‌روزرسانی/جدید"
+                    } else {
+                        "new or updated"
+                    },
+                    rep.pairs_updated,
+                    if fa {
+                        "کل حافظه‌ی ترجمه"
+                    } else {
+                        "TM entries"
+                    },
+                    rep.tm_entries
+                );
+            }
+        }
+        Cmd::Qa {
+            path,
+            glossary,
+            json,
+            strict,
+        } => {
+            let (cfg, lang) = load_cfg(&cli)?;
+            let report = qa::check_path(&cfg, path, glossary.as_deref())?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                let fa = lang.is_fa();
+                println!(
+                    "☁️  {}: {} {}, {} {}, {} {}",
+                    if fa {
+                        "بررسی کیفیت"
+                    } else {
+                        "QA report"
+                    },
+                    report.pages,
+                    if fa { "صفحه" } else { "page(s)" },
+                    report.bubbles,
+                    if fa { "حباب" } else { "bubble(s)" },
+                    report.issues,
+                    if fa { "مشکل" } else { "issue(s)" }
+                );
+                if !report.by_kind.is_empty() {
+                    let summary: Vec<String> = report
+                        .by_kind
+                        .iter()
+                        .map(|(k, n)| format!("{k}×{n}"))
+                        .collect();
+                    println!("  {}", summary.join(", "));
+                }
+                for d in report.details.iter().take(120) {
+                    println!(
+                        "  - [{}#{} {}] {}: {}",
+                        d.file, d.index, d.kind, d.issue_kind, d.detail
+                    );
+                    println!(
+                        "      {}: {}",
+                        if fa { "مبدأ" } else { "src" },
+                        d.source.chars().take(80).collect::<String>()
+                    );
+                    println!(
+                        "      {}: {}",
+                        if fa { "ترجمه" } else { "tr" },
+                        d.translation.chars().take(80).collect::<String>()
+                    );
+                }
+                if report.details.len() > 120 {
+                    println!("  … +{}", report.details.len() - 120);
+                }
+            }
+            if *strict && report.issues > 0 {
+                return Err(anyhow!("QA found {} issue(s)", report.issues));
+            }
         }
         Cmd::Novel {
             input,

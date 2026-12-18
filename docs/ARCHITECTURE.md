@@ -46,18 +46,19 @@ input (folder / CBZ / image)
 | `glossary.rs` | `glossary.toml` load/save/discovery/merge, AI glossary extraction (with retry & compact-output fallback), `story-bible.md` discovery and AI bible extraction |
 | `tm.rs` | persistent translation memory: normalised exact lookup, bounded fuzzy lookup, reuse counters, atomic JSON persistence |
 | `translate.rs` | KUMO Persian scanlation prompt (fidelity-first, register/contractions, shorthand), story bible & look-ahead context, batched translation with corrective retry + recursive batch halving, fidelity audit, editor review, ultra critique/revise, QA repair orchestration, Persian orthography polish, auto-shorten, offline mock |
-| `qa.rs` | Heuristic QA checks (untranslated, glossary missing, numbers missing, retained English, length ratio, duplicates) + issue summaries |
+| `qa.rs` | Heuristic QA checks (untranslated, glossary missing, numbers missing, retained English, length ratio, duplicates), path-level QA reports for `kumo qa` / MCP |
+| `learn.rs` | Learn source/translation pairs from edited annotation caches, sidecars and novel chapter caches into the translation memory |
 | `text.rs` | cosmic-text shaping/layout/rasterisation for Persian/Arabic, bundled fonts, binary-search auto-fit with overflow reporting |
 | `render.rs` | dominant-colour analysis, stroke diffusion inpaint, glass plates, styling, overflow indices, procedural aura end page |
 | `pdf.rs` | JPEG encoding, streaming minimal PDF writer with long-page splitting + UTF-16 metadata, CBZ writer with `ComicInfo.xml` |
 | `novel.rs` | light-novel/web-novel pipeline: EPUB/TXT/MD/HTML/folder readers, chapter & paragraph splitting, literary prompt batching with batch-halving fallback, batch title translation, resumable chapter cache, A4 PDF typesetting (cover, headings, headers/footers), EPUB 3 builder, MD/TXT export |
-| `mcp.rs` | stdio Model Context Protocol server (JSON-RPC 2.0) with 16 tools, JSON Schemas, captured logs, structured JSON results |
+| `mcp.rs` | stdio Model Context Protocol server (JSON-RPC 2.0) with 18 tools, JSON Schemas, captured logs, structured JSON results |
 | `tui.rs` | friendly interactive menu for no-argument launches (ANSI colours when supported, bilingual EN/FA) |
 | `util.rs` | atomic temp-file writes, natural sort, junk-file filter, whitespace normalisation, XML/HTML escaping |
 | `pipeline.rs` | chapter/series orchestration, caching, glossary + TM integration, auto-shorten re-render, output formats (pdf/cbz/pages/long strip), natural page ordering/junk filtering, timing, report/history, offline demo |
 | `doctor.rs` | diagnostics + optional AI debugging companion |
 | `dream.rs` | note/code TODO mining, AI/local task picker, spec/plan/prompt files, sanitized external agent runner with timeout and local git checkpoints, morning report |
-| `ui.rs` | threaded `tiny_http` dashboard API, job spawning (translate/novel/demo/dream)/log polling/cancel, preview & download serving (PDF/EPUB/CBZ/MD/TXT/long strips), settings/glossary editors, native file pickers, reveal-output-folder, embedded bilingual HTML |
+| `ui.rs` | threaded `tiny_http` dashboard API, job spawning (translate/novel/demo/dream)/log polling/cancel, preview & download serving (PDF/EPUB/CBZ/MD/TXT/long strips), settings/glossary editors, translation editor endpoints (load/save caches + teach TM), native file pickers, reveal-output-folder, embedded bilingual HTML |
 
 ## Request & data flow
 
@@ -135,3 +136,13 @@ pages ──► cache / sidecar / vision
 - `--translate-only` stops after the cache/report; rendering later reuses the cached polished translation without AI calls.
 - Novel pipeline (`novel.rs`) shares the same quality modes, story bible, look-ahead, Persian polish, QA repair for paragraphs, retry/compaction for glossary & bible extraction.
 - Ultra-tall rendered pages (>65,000 px) are split into JPEG-safe sheets (≤60,000 px) before encoding; `--formats long` merges them back.
+
+## v0.5 reliability, agent & human-in-the-loop additions
+
+- **Parallel vision prefetch** in `pipeline.rs`: before the page loop, pages lacking cache and sidecar are queued to `ai.vision_concurrency` worker threads (scoped threads, `Mutex<VecDeque>` queue, per-page buffered logs replayed in order). Annotation errors propagate per page exactly as before; `annotate_secs` includes prefetch time.
+- **Recursive slice fallback** in `annotate.rs`: `analyze_slice` retries corrective JSON turns; on persistent failure a slice taller than 1,400 px is split at the midpoint with overlap and each half is analyzed (depth ≤ 2), merging duplicates. `map_slice_bubbles` and `sanitize_bubbles` guarantee valid, full-page boxes.
+- **Back-translation verification** in `translate.rs` (ultra, non-English targets): two low-temperature calls — literal back-translation then drift comparison with source and corrected Persian for flagged lines.
+- **PDF bookmarks / outlines** in `pdf.rs`: `write_pdf_refs_bookmarks` records the first sheet object per input page, emits Unicode `/Title` outline items with `/Dest` links, root `/Outlines`, and `/PageMode /UseOutlines` in the catalog. Novel rendering returns `(pages, bookmarks)`; chapter starts become bookmarks.
+- **Zero-copy CBZ** (`write_cbz_refs`): pipeline/demo borrow JPEG buffers directly; no second clone table.
+- **Learning & editor**: `learn::learn_from_path` scans annotation caches (raw JSON items, no bbox requirement) and novel caches, upserting into the TM. UI `/api/editor/load` returns raw cache bubbles; `/api/editor/save` verifies source text before replacing `translated`, writes caches atomically and inserts edits into the TM.
+- **Sanitizer** (`model::sanitize_bubbles`) runs on every parse (vision, sidecar, cache): reversed/clamped boxes, degenerate drops, rotation clamp, kind normalisation, skip removal.

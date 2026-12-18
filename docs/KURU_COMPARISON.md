@@ -13,7 +13,7 @@ Before KUMO, the Solo Leveling channel ran on a Python + KURU Pro + Node/Cloudfl
 | Typesetting | PIL-based custom renderer | Pure-Rust `cosmic-text` shaping, auto-fit, **rotation**, contrast halo, stroke diffusion inpaint, glass plates, procedural aura end page |
 | Outputs | PDF only (for the channel bot) | **PDF** (primary), CBZ + ComicInfo.xml, JPG pages, **webtoon long strips**, **EPUB 3**, Markdown, TXT, JSON reports |
 | Novels / light novels | Not supported | Full pipeline: EPUB/TXT/MD/HTML → A4 PDF + EPUB 3 + MD + TXT |
-| AI agents / automation | Channel-specific scripts | **MCP server (16 tools)**, `--json` reports, Dashboard v3, TUI menu |
+| AI agents / automation | Channel-specific scripts | **MCP server (18 tools)**, `--json` reports, Dashboard v3, TUI menu |
 | Platforms | Linux server only | Linux (static) + Windows (native pickers, installer, Studio shortcut) |
 | Secrets & safety | `.env` with bot tokens; scraping/publishing automation | Keys local/redacted, env-only keys never persisted; Dream sandbox/sanitized agent env; no scraping or auto-publishing |
 

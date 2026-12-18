@@ -157,6 +157,14 @@ button.pick{padding:7px 11px;flex:none;font-size:12.5px;line-height:1.5;white-sp
 .ob-step .t{font-weight:700;font-size:13.5px;margin-bottom:2px}
 .ob-step .hint{margin-bottom:8px}
 .warnline{font-size:12.5px;color:#ffe2b8;background:rgba(120,84,20,.18);border:1px solid rgba(255,200,120,.28);border-radius:11px;padding:7px 11px;margin-top:10px}
+.ed-list{display:flex;flex-direction:column;gap:10px;max-height:540px;overflow:auto;margin-top:12px;padding-inline-end:4px}
+.ed-page{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:rgba(7,11,25,.45)}
+.ed-page h4{margin:0 0 8px;font-size:12.5px;color:var(--cyan);direction:ltr;text-align:start;font-family:var(--mono);font-weight:600;letter-spacing:.2px}
+.ed-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:start;margin-top:8px}
+@media(max-width:760px){.ed-row{grid-template-columns:1fr}}
+.ed-src{font-size:12.5px;color:var(--muted);background:rgba(3,6,16,.55);border:1px solid rgba(120,160,255,.1);border-radius:10px;padding:7px 10px;direction:ltr;text-align:left;white-space:pre-wrap;word-break:break-word;max-height:130px;overflow:auto;line-height:1.6}
+.ed-src .kd{font-size:10px;font-weight:800;color:var(--violet);letter-spacing:.5px;margin-inline-end:6px;direction:ltr}
+.ed-tr{width:100%;min-height:42px;resize:vertical;padding:7px 10px;direction:rtl;text-align:right;font-size:13.5px;line-height:1.75}
 </style>
 </head>
 <body>
@@ -536,6 +544,22 @@ button.pick{padding:7px 11px;flex:none;font-size:12.5px;line-height:1.5;white-sp
       </div>
     </section>
 
+    <!-- Translation editor -->
+    <section class="card span12" id="editorCard" aria-labelledby="h-editor">
+      <h2 id="h-editor"><span class="em">✏️</span><span data-i18n="ed_title">Translation editor &amp; learning</span><span class="sub" id="edCount"></span></h2>
+      <p class="hint" style="margin:0 0 10px" data-i18n="ed_hint">Load a translated chapter folder (its _cache/annotations), fix any line by hand and save. KUMO updates the cache and teaches its translation memory so future chapters reuse your edits without AI calls.</p>
+      <div class="row">
+        <div class="grow pickrow">
+          <input id="edPath" type="text" spellcheck="false" autocomplete="off" dir="auto" data-i18n-placeholder="ed_path_ph" placeholder="/path/to/output-folder (contains _cache/annotations)">
+          <button class="pick" type="button" data-pick="edPath" data-mode="folder" data-i18n-title="pick_folder" title="Pick a folder" aria-label="Pick a folder"><span data-i18n="pick_dir">Folder</span></button>
+        </div>
+        <button id="edLoadBtn" type="button" data-i18n="ed_load">Load</button>
+        <button id="edSaveBtn" class="primary" type="button" disabled data-i18n="ed_save">Save changes</button>
+      </div>
+      <div id="edList" class="ed-list"><div class="empty" data-i18n="ed_empty">Load a chapter to edit its translations.</div></div>
+      <div class="msg" id="edMsg" aria-live="polite"></div>
+    </section>
+
     <!-- Dream -->
     <section class="card span12" aria-labelledby="h-dream">
       <h2 id="h-dream"><span class="em">🌙</span><span data-i18n="dream_title">Dream mode — leftover tokens while you sleep</span><span class="sub" id="dreamStatus"></span></h2>
@@ -596,6 +620,7 @@ en: {
   doc_title:"Doctor & AI debugging", doc_run:"Run diagnostics", doc_ai:"Run with AI diagnosis", doc_thinking:"Diagnosing…",
   ask_title:"Ask KUMO AI", ask_label:"Your question or error log", ask_ph:"Ask about translation style, a bug, an error log, or an idea…", ask_btn:"Ask", ask_thinking:"Thinking…",
   gl_title:"Global glossary", gl_sub:"used in every translation", gl_hint:"Names, places and skills that must always be translated the same way. For a specific series, put a glossary.toml next to the chapters — KUMO loads it automatically (kumo glossary --help).", gl_source:"Source term", gl_target:"Persian", gl_add:"+ Add term", gl_save:"Save glossary", gl_saved:"Glossary saved ✓", gl_empty:"No terms yet — add names, places or skills you want KUMO to keep consistent.",
+  ed_title:"Translation editor & learning", ed_hint:"Load a translated chapter folder (its _cache/annotations), fix any line by hand and save. KUMO updates the cache and teaches its translation memory so future chapters reuse your edits without AI calls.", ed_path_ph:"/path/to/output-folder (contains _cache/annotations)", ed_load:"Load", ed_save:"Save changes", ed_empty:"Load a chapter to edit its translations.", ed_loading:"Loading…", ed_loaded:"lines loaded — edit any translation, then save", ed_saved:"Saved {n} line(s) ✓ · translation memory now has {m} entries", ed_nothing:"No changes to save.", ed_saved_short:"Saved ✓",
   dream_title:"Dream mode — leftover tokens while you sleep", dream_hint:"Dream mines TODO / IDEAS / NOTES files, source-code TODOs and your pin queue, builds a SPEC.md + PROMPT.md for each task, and optionally runs an external coding agent with a timeout and local git checkpoints. It never pushes, publishes, spends money or reads secrets.",
   pin_ph:"Pin an idea for the next dream night…", pin_btn:"Pin", ideas_refresh:"Refresh ideas", dream_dry:"Dry run", dream_max_label:"tasks", dream_start:"Start dream", dream_cancel:"Cancel dream", report_btn:"Latest report",
   ideas_title:"Ranked ideas", ideas_empty:"No ideas loaded yet.", dream_log_label:"Dream log", report_label:"Morning report",
@@ -626,6 +651,7 @@ fa: {
   doc_title:"دکتر و عیب‌یابی با هوش مصنوعی", doc_run:"اجرای بررسی", doc_ai:"بررسی با عیب‌یابی هوش مصنوعی", doc_thinking:"در حال عیب‌یابی…",
   ask_title:"از هوش مصنوعی کومو بپرس", ask_label:"پرسش یا لاگ خطای تو", ask_ph:"درباره‌ی لحن ترجمه، یک باگ، لاگ خطا یا یک ایده بپرس…", ask_btn:"بپرس", ask_thinking:"در حال فکر کردن…",
   gl_title:"واژه‌نامه‌ی سراسری", gl_sub:"در همه‌ی ترجمه‌ها استفاده می‌شود", gl_hint:"اسم‌ها، مکان‌ها و مهارت‌هایی که باید همیشه یک‌شکل ترجمه شوند. برای یک سری خاص، فایل glossary.toml را کنار فصل‌ها بگذار تا کومو خودکار بخواند (kumo glossary --help).", gl_source:"واژه‌ی مبدأ", gl_target:"فارسی", gl_add:"+ افزودن واژه", gl_save:"ذخیره‌ی واژه‌نامه", gl_saved:"واژه‌نامه ذخیره شد ✓", gl_empty:"هنوز واژه‌ای نیست — اسم‌ها، مکان‌ها یا مهارت‌هایی که باید ثابت بمانند را اضافه کن.",
+  ed_title:"ویرایشگر ترجمه و یادگیری", ed_hint:"پوشه‌ی خروجی یک فصل ترجمه‌شده را بارگذاری کن (شامل _cache/annotations)، هر خطی را دستی اصلاح کن و ذخیره کن. کومو کش را به‌روز می‌کند و ترجمه‌ها را به حافظه‌ی ترجمه یاد می‌دهد تا فصل‌های بعدی بدون تماس با AI از ویرایش‌هایت استفاده کنند.", ed_path_ph:"/path/to/output-folder (شامل _cache/annotations)", ed_load:"بارگذاری", ed_save:"ذخیره‌ی تغییرات", ed_empty:"برای ویرایش ترجمه‌ها یک فصل را بارگذاری کن.", ed_loading:"در حال بارگذاری…", ed_loaded:"خط بارگذاری شد — هر ترجمه‌ای را ویرایش کن و ذخیره کن", ed_saved:"{n} خط ذخیره شد ✓ · حافظه‌ی ترجمه الان {m} ورودی دارد", ed_nothing:"تغییری برای ذخیره نیست.", ed_saved_short:"ذخیره شد ✓",
   dream_title:"حالت رویا — استفاده از توکن‌های باقی‌مانده وقتی خوابی", dream_hint:"رویا فایل‌های TODO / IDEAS / NOTES، کامنت‌های TODO کد و صف پین تو را می‌کاود، برای هر تسک SPEC.md و PROMPT.md می‌سازد و در صورت تنظیم، یک ایجنت کدنویسی خارجی را با مهلت زمانی و کامیت‌های محلی گیت اجرا می‌کند. هرگز push، انتشار، پرداخت پول یا خواندن اسرار انجام نمی‌دهد.",
   pin_ph:"یک ایده برای شب بعدی پین کن…", pin_btn:"پین", ideas_refresh:"بروزرسانی ایده‌ها", dream_dry:"اجرای آزمایشی", dream_max_label:"تسک", dream_start:"شروع رویا", dream_cancel:"لغو رویا", report_btn:"آخرین گزارش",
   ideas_title:"ایده‌های رتبه‌بندی‌شده", ideas_empty:"هنوز ایده‌ای بارگذاری نشده.", dream_log_label:"لاگ رویا", report_label:"گزارش صبحگاهی",
@@ -1018,6 +1044,71 @@ async function loadJobFiles(id, card){
   }catch(e){ console.error(e); }
 }
 
+/* ---------- translation editor ---------- */
+let editorData = null, editorDirty = false;
+function edMsg(text, cls){ const m = $('edMsg'); m.className = 'msg' + (cls ? ' ' + cls : ''); m.textContent = text || ''; }
+function renderEditor(){
+  const box = $('edList'); box.innerHTML = '';
+  const count = $('edCount');
+  if(!editorData || !editorData.files || !editorData.files.length){ count.textContent=''; return; }
+  editorData.files.forEach(file => {
+    const page = el('div', 'ed-page');
+    page.appendChild(el('h4', '', file.file + ' · ' + file.bubbles.length));
+    file.bubbles.forEach(b => {
+      if(!String(b.source || '').trim()) return;
+      const row = el('div', 'ed-row');
+      const src = el('div', 'ed-src');
+      src.appendChild(el('span', 'kd', b.type));
+      src.appendChild(document.createTextNode(b.source));
+      const ta = el('textarea', 'ed-tr');
+      ta.value = b.translation || '';
+      ta.spellcheck = false;
+      ta.dataset.file = file.file; ta.dataset.i = b.i; ta.dataset.source = b.source; ta.dataset.orig = b.translation || '';
+      ta.setAttribute('aria-label', b.source);
+      ta.addEventListener('input', () => { editorDirty = true; ta.dataset.changed = ta.value !== ta.dataset.orig ? '1' : '0'; });
+      row.append(src, ta); page.appendChild(row);
+    });
+    box.appendChild(page);
+  });
+  count.textContent = t('ed_loaded').replace('{n}', String(editorData.total || 0));
+}
+async function loadEditor(clearMsg){
+  const path = $('edPath').value.trim();
+  if(!path){ edMsg(t('err_prefix') + t('ed_path_ph'), 'err'); $('edPath').focus(); return; }
+  edMsg(t('ed_loading'));
+  $('edLoadBtn').disabled = true;
+  try{
+    const r = await postJSON('/api/editor/load', {path});
+    if(!r.ok){ edMsg(t('err_prefix') + (r.error || ''), 'err'); return; }
+    editorData = r; editorDirty = false;
+    $('edSaveBtn').disabled = false;
+    if(clearMsg !== false) edMsg('');
+    renderEditor();
+  }catch(e){ edMsg(String(e), 'err'); }
+  finally{ $('edLoadBtn').disabled = false; }
+}
+async function saveEditor(){
+  if(!editorData){ return; }
+  const edits = [];
+  document.querySelectorAll('#edList .ed-tr').forEach(ta => {
+    if(ta.value !== ta.dataset.orig){
+      edits.push({file: ta.dataset.file, i: parseInt(ta.dataset.i, 10), source: ta.dataset.source, translation: ta.value});
+    }
+  });
+  if(!edits.length){ edMsg(t('ed_nothing')); return; }
+  edMsg('…');
+  $('edSaveBtn').disabled = true;
+  try{
+    const r = await postJSON('/api/editor/save', {path: editorData.path, edits});
+    if(!r.ok){ edMsg(t('err_prefix') + (r.error || ''), 'err'); return; }
+    document.querySelectorAll('#edList .ed-tr').forEach(ta => { ta.dataset.orig = ta.value; ta.dataset.changed = '0'; });
+    editorDirty = false;
+    const msg = t('ed_saved').replace('{n}', String(r.updated)).replace('{m}', String(r.tm_entries));
+    edMsg(msg, 'ok'); toast(t('ed_saved_short'));
+  }catch(e){ edMsg(String(e), 'err'); }
+  finally{ $('edSaveBtn').disabled = false; }
+}
+
 /* ---------- dream ---------- */
 async function pinIdea(){
   const inp = $('pinInput'); const text = inp.value.trim(); if(!text) return;
@@ -1075,6 +1166,9 @@ $('pinBtn').addEventListener('click', pinIdea);
 $('pinInput').addEventListener('keydown', e => { if(e.key === 'Enter') pinIdea(); });
 $('ideasBtn').addEventListener('click', loadIdeas);
 $('reportBtn').addEventListener('click', loadReport);
+$('edLoadBtn').addEventListener('click', () => loadEditor());
+$('edSaveBtn').addEventListener('click', saveEditor);
+$('edPath').addEventListener('keydown', e => { if(e.key === 'Enter') loadEditor(); });
 $('openOutBtn').addEventListener('click', () => openOutput('tr'));
 $('nvOpenOutBtn').addEventListener('click', () => openOutput('nv'));
 $('obSetBtn').addEventListener('click', () => { $('settingsCard').scrollIntoView({behavior:'smooth', block:'start'}); $('sBaseUrl').focus({preventScroll:true}); });

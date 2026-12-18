@@ -54,6 +54,18 @@ pub fn write_pdf(path: &Path, pages: &[JpegPage], title: &str) -> Result<()> {
 /// Borrowing variant so the pipeline does not have to duplicate every page buffer.
 /// `max_width` is the maximum PDF page width in points (cfg.render.max_width).
 pub fn write_pdf_refs(path: &Path, pages: &[&JpegPage], title: &str, max_width: f32) -> Result<()> {
+    write_pdf_refs_bookmarks(path, pages, title, max_width, &[])
+}
+
+/// Write a PDF with optional Unicode bookmarks (title, 0-based index into `pages`).
+/// Emits PDF `/Outlines` and `/PageMode /UseOutlines` when bookmarks are given.
+pub fn write_pdf_refs_bookmarks(
+    path: &Path,
+    pages: &[&JpegPage],
+    title: &str,
+    max_width: f32,
+    bookmarks: &[(String, usize)],
+) -> Result<()> {
     let tmp = temp_sibling(path);
     if let Some(parent) = tmp.parent() {
         if !parent.as_os_str().is_empty() {
@@ -73,6 +85,7 @@ pub fn write_pdf_refs(path: &Path, pages: &[&JpegPage], title: &str, max_width: 
     let mut offsets: Vec<(usize, u64)> = Vec::new();
     let mut next_obj = 4usize;
     let mut kids: Vec<usize> = Vec::new();
+    let mut page_first_sheet: Vec<usize> = Vec::with_capacity(pages.len());
     const MAX_H: f32 = 12000.0;
 
     let emit = |f: &mut std::fs::File,
@@ -109,10 +122,14 @@ pub fn write_pdf_refs(path: &Path, pages: &[&JpegPage], title: &str, max_width: 
         let pw = p.width as f32 * s;
         let ph = p.height as f32 * s;
         let mut off = 0.0f32;
+        let mut first_sheet: Option<usize> = None;
         loop {
             let sh = MAX_H.min(ph - off);
             let page_no = next_obj;
             next_obj += 1;
+            if first_sheet.is_none() {
+                first_sheet = Some(page_no);
+            }
             let cont_no = next_obj;
             next_obj += 1;
             let cs = format!("q {pw:.2} 0 0 {ph:.2} 0 {:.2} cm /Im0 Do Q", sh + off - ph);
@@ -131,6 +148,49 @@ pub fn write_pdf_refs(path: &Path, pages: &[&JpegPage], title: &str, max_width: 
                 break;
             }
         }
+        page_first_sheet.push(first_sheet.unwrap_or(0));
+    }
+    // --- optional PDF outline/bookmarks (Unicode titles via UTF-16BE hex strings) ---
+    let valid_marks: Vec<&(String, usize)> = bookmarks
+        .iter()
+        .filter(|(_, pg)| page_first_sheet.get(*pg).copied().unwrap_or(0) != 0)
+        .collect();
+    let mut outlines_ref = String::new();
+    if !valid_marks.is_empty() {
+        let root_obj = next_obj;
+        next_obj += 1;
+        let first_item = next_obj;
+        let n = valid_marks.len();
+        let item_objs: Vec<usize> = (0..n).map(|i| first_item + i).collect();
+        for (i, (bm_title, pg)) in valid_marks.iter().enumerate() {
+            let mut dict = format!(
+                "<< /Title {} /Parent {root_obj} 0 R /Dest [{} 0 R /Fit]",
+                pdf_hex_string(bm_title),
+                page_first_sheet[*pg]
+            );
+            if i > 0 {
+                dict.push_str(&format!(" /Prev {} 0 R", item_objs[i - 1]));
+            }
+            if i + 1 < n {
+                dict.push_str(&format!(" /Next {} 0 R", item_objs[i + 1]));
+            }
+            dict.push_str(" >>");
+            emit(&mut f, &mut offset, item_objs[i], &dict, None, &mut offsets)?;
+        }
+        emit(
+            &mut f,
+            &mut offset,
+            root_obj,
+            &format!(
+                "<< /Type /Outlines /First {} 0 R /Last {} 0 R /Count {} >>",
+                item_objs[0],
+                item_objs[n - 1],
+                n
+            ),
+            None,
+            &mut offsets,
+        )?;
+        outlines_ref = format!(" /Outlines {root_obj} 0 R /PageMode /UseOutlines");
     }
     let kids_str = kids
         .iter()
@@ -152,7 +212,10 @@ pub fn write_pdf_refs(path: &Path, pages: &[&JpegPage], title: &str, max_width: 
         &mut f,
         &mut offset,
         1,
-        "<< /Type /Catalog /Pages 2 0 R /PageLayout /OneColumn >>",
+        &format!(
+            "<< /Type /Catalog /Pages 2 0 R /PageLayout /OneColumn{} >>",
+            outlines_ref
+        ),
         None,
         &mut offsets,
     )?;
@@ -234,9 +297,23 @@ impl ComicInfo {
     }
 }
 
+#[allow(dead_code)]
 pub fn write_cbz_with_info(
     path: &Path,
     files: &[(String, Vec<u8>)],
+    info: Option<&ComicInfo>,
+) -> Result<()> {
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    write_cbz_refs(path, &refs, info)
+}
+
+/// Zero-copy CBZ writer: pages are borrowed instead of cloned into a second buffer table.
+pub fn write_cbz_refs(
+    path: &Path,
+    files: &[(&str, &[u8])],
     info: Option<&ComicInfo>,
 ) -> Result<()> {
     let tmp = temp_sibling(path);
@@ -324,6 +401,23 @@ mod tests {
             320.0,
         )
         .unwrap();
+        let bm = dir.join("bm.pdf");
+        write_pdf_refs_bookmarks(
+            &bm,
+            &[&JpegPage {
+                width: jp.width,
+                height: jp.height,
+                jpeg: jp.jpeg.clone(),
+            }],
+            "book",
+            500.0,
+            &[("بخش اول".to_string(), 0), ("Missing".to_string(), 99)],
+        )
+        .unwrap();
+        let bt = String::from_utf8_lossy(&std::fs::read(&bm).unwrap()).to_string();
+        assert!(bt.contains("/Type /Outlines"));
+        assert!(bt.contains("/PageMode /UseOutlines"));
+        assert!(bt.contains("/Dest [5 0 R /Fit]")); // image obj 4, page obj 5; missing bookmark skipped
         let nt = String::from_utf8_lossy(&std::fs::read(&narrow).unwrap()).to_string();
         assert!(
             nt.contains("/MediaBox [0 0 320.00"),

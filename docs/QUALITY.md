@@ -10,8 +10,8 @@ Set globally with `style.quality` in `config.toml`, per run with `--quality fast
 | --- | --- | --- | --- |
 | `fast` | Draft translation only (+ bubble overflow auto-shorten when rendering) | 1× | Quick drafts, previewing a new series, cheap bulk passes |
 | `balanced` (default) | Draft → **heuristic QA** → targeted repair of flagged lines | 1× + (only if issues) 1 tiny repair call | Everyday chapters: strong prompt + automatic safety net |
-| `high` | Draft → **fidelity audit** (meaning corrections) → **senior editor review** (polish) → QA repair | ≈3× | Final chapters you care about; dialogue-heavy or joke-heavy scenes |
-| `ultra` | Draft → fidelity audit → editor review → **ruthless critique/revise** → QA repair (up to 2 rounds) | ≈4× | Flagship chapters, complex arcs, scanlation-grade releases, quality benchmarks |
+| `high` | Draft → **fidelity audit** (meaning corrections) → **senior editor review** (polish) → QA repair | ≈3–4× | Final chapters you care about; dialogue-heavy or joke-heavy scenes |
+| `ultra` | Draft → fidelity audit → editor review → **ruthless critique/revise** → **back-translation verification** (round-trip meaning check) → QA repair (up to 2 rounds) | ≈6–7× | Flagship chapters, complex arcs, scanlation-grade releases, quality benchmarks |
 
 Notes:
 - `balanced` is the default so existing workflows get automatic QA repairs at almost no extra cost (repair only sends flagged lines, often none).
@@ -80,6 +80,9 @@ A Persian line-editor polish pass with an explicit **fidelity guard** (leave fai
 ### 4. Ruthless critique & revise (ultra)
 A final audit asks for revisions **only** where meaning drifted, register is off, humour was lost, Persian is unnatural, or glossary/story-bible consistency broke; already-excellent lines are left untouched.
 
+### 4b. Back-translation verification (ultra)
+The current Persian lines are translated back into literal English **without showing the source**, then compared against the original English (low temperature). Any line where the round-trip meaning drifted — added/omitted detail, wrong subject/tense/negation, numbers, singular/plural, altered joke/nuance — is returned as a corrected Persian line that keeps the established style, register, glossary and story-bible voices. This catches hidden meaning errors that a direct review can rationalise away.
+
 ### 5. Heuristic QA + targeted repair (balanced / high / ultra)
 Rust-side checks (no AI cost) on every translated bubble/paragraph:
 
@@ -103,6 +106,7 @@ Flagged lines are sent with their exact problem list to a low-temperature QA Fix
 - **Mature / profanity**: KUMO matches force without censorship; add preferred slang/setting in extra rules (e.g. street tone, historical tone) to steer vocabulary.
 - **Colored webtoons / long strips**: same pipeline; export with `--formats pdf,long`; rotation + halo + glass plates handle tilted SFX and busy colored art.
 - **Bulk backlog**: `--quality balanced` (default) is near-free; upgrade favorite chapters to `high`/`ultra` later. Since the cache stores the final polished text, re-running `--force --quality ultra` on a chapter regenerates translations with higher passes; or use `--translate-only` to review text before rendering.
+- **Human-in-the-loop**: polish lines in the dashboard **Translation editor & learning** card (or edit cache JSON), press Save — KUMO updates the cache and teaches the TM (`kumo learn <path>` does the same from CLI/MCP). Run `kumo qa <path> --strict` (or MCP `kumo_qa`) to gate releases on unresolved issues.
 
 ## Recommended production workflow
 
@@ -126,4 +130,4 @@ Agents can do the same via MCP (`kumo_annotate` → `kumo_glossary_extract` → 
 
 - Real-A/B benchmarking method and results against the legacy KURU pipeline on the latest translated chapter (Solo Leveling ch135): see [QUALITY_EVAL_CH135.md](QUALITY_EVAL_CH135.md).
 - Every run reports `qa_remaining`, per-stage seconds and translation memory hits; use them as regression signals.
-- Automated tests cover QA heuristics (untranslated, glossary, numbers, duplicates), Persian orthography, JSON robustness and parsing (see `src/qa.rs`, `src/translate.rs`, `src/glossary.rs`).
+- Automated tests cover QA heuristics (untranslated, glossary, numbers, duplicates), annotation sanitizing, PDF bookmarks, learning from caches, Persian orthography, JSON robustness and parsing (see `src/qa.rs`, `src/learn.rs`, `src/model.rs`, `src/pdf.rs`, `src/translate.rs`, `src/glossary.rs`).

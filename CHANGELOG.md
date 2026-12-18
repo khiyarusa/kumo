@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.5.0 — 2026-12-18
+
+**Translation quality at the ceiling**
+- **Back-translation verification (ultra)**: the current Persian lines are translated back to literal English without seeing the source, then compared against the original English to catch added/omitted details, wrong subject/tense/negation, numbers, singular/plural and altered nuance; only drifting lines are returned as corrected Persian with the full story context.
+- Ultra pipeline is now: draft → fidelity audit → senior editor review → critique/revise → **back-translation verify & fix** → up to 2 QA repair rounds. `qa_remaining` stays in the report.
+- QA heuristics extended with `numbers_missing`; all existing checks (untranslated/Persian/glossary/ZWNJ/leftover English/length/duplicates) remain free and Rust-side.
+
+**Human-in-the-loop & learning**
+- **Dashboard Translation Editor & Learning card**: load a translated chapter's `_cache/annotations`, edit any Persian line in place, save — KUMO atomically updates the cache (with source-text conflict checking so a changed file is never overwritten with the wrong line) and teaches the translation memory.
+- New **`kumo learn <path>`** CLI / **`kumo_learn`** MCP tool: learn from edited annotation caches, sidecars or novel chapter caches into `~/.kumo/tm.json` (bilingual report, JSON output).
+- New **`kumo qa <path>`** CLI / **`kumo_qa`** MCP tool: free heuristic QA over cached annotations/sidecars without AI calls; auto-discovers `glossary.toml` or accepts `--glossary`; `--json` and `--strict` (non-zero exit on issues) for CI/agents.
+- **MCP** now exposes **18 tools**; `kumo_glossary_extract` accepts `bible: true` to generate/update `story-bible.md` together with the glossary.
+
+**Vision & input robustness**
+- **Parallel vision prefetch** (`ai.vision_concurrency`, default 2, range 1–4): pages without cache/sidecar are annotated concurrently before translation, speeding up multi-page chapters while replaying logs in page order; annotation-only runs benefit too.
+- **Recursive slice splitting**: if a tall vision slice still fails after corrective retries, it is split into overlapping halves recursively instead of failing the chapter.
+- **Annotation sanitizer**: normalises reversed/clamped boxes, drops degenerate/empty/junk entries, clamps rotation to ±45° and normalises bubble kinds — applied to vision replies, sidecars and caches.
+- Extra image formats: **GIF, BMP, TIFF** (plus JFIF) alongside PNG/JPEG/WebP.
+- **PDF bookmarks / outlines** for novels (Unicode chapter titles, `/PageMode /UseOutlines`, clickable TOC in readers) and **zero-copy CBZ writing** (page buffers borrowed, no duplicate JPEG table).
+
+**Tests & docs**
+- 48 unit/integration tests (added: annotation sanitizer, QA numbers check & path report, learn from caches, PDF bookmarks); 43 browser UI checks including the new editor; CI on Ubuntu + Windows, static musl Linux & Windows release binaries.
+
 ## v0.4.0 — 2026-12-18
 
 **Quality engine & story bible**

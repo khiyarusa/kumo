@@ -23,6 +23,10 @@
   <br>
   <sub>Novel pipeline — EPUB/TXT/MD → A4 PDF, EPUB 3, Markdown with preview pages.<br>پایپ‌لاین رمان — EPUB/TXT/MD ← PDF چاپی، EPUB 3 و Markdown با پیش‌نمایش صفحات.</sub>
   <br><br>
+  <img src="docs/assets/dashboard-editor.png" alt="KUMO Studio translation editor & learning" width="880">
+  <br>
+  <sub>Human-in-the-loop translation editor — edit lines, save to cache and teach the translation memory.<br>ویرایشگر ترجمه — اصلاح خطوط، ذخیره در کش و یادگیری در حافظه‌ی ترجمه.</sub>
+  <br><br>
   <img src="docs/assets/dashboard-fa.png" alt="KUMO Studio dashboard (Persian, RTL)" width="880">
   <br>
   <sub>Full RTL Persian interface · رابط کاملاً راست‌به‌چپ فارسی.</sub>
@@ -40,20 +44,19 @@ KUMO is a complete, local-first translation studio for **manga, manhwa/webtoons 
 4. **Package** — choose any mix of **PDF** (primary high-quality output: long strips split cleanly, Unicode metadata), **CBZ** (with **ComicInfo.xml**), **JPG pages** and merged **long-strip webtoon images** (`--formats pdf,cbz,pages,long`), plus an optional fully procedural KUMO end page.
 5. **Novels** — `kumo novel` turns EPUB, TXT, Markdown or HTML books into a print-ready A4 **PDF**, **EPUB 3** (RTL, embedded Vazirmatn, cover), **Markdown** and **TXT** with a literary Persian prompt, batched titles, glossary/TM reuse, optional review and resumable chapter caches. See [docs/NOVEL.md](docs/NOVEL.md).
 6. **Series workflow** — `kumo series` translates a whole folder of chapters with a shared glossary, TM reuse and resume (`--skip-existing`).
-7. **Agent tooling (MCP)** — `kumo mcp` runs a stdio Model Context Protocol server exposing 16 tools (`kumo_status`, `kumo_annotate`, `kumo_translate`, `kumo_series`, `kumo_novel`, glossary/TM/ideas/dream-plan/stats/doctor/ask) with clean stdout, captured logs and JSON reports; `--json` gives machine-readable output for scripts. See [docs/MCP.md](docs/MCP.md).
+7. **Agent tooling (MCP)** — `kumo mcp` runs a stdio Model Context Protocol server exposing 18 tools (`kumo_status`, `kumo_annotate`, `kumo_translate`, `kumo_series`, `kumo_novel`, `kumo_qa`, `kumo_learn`, glossary/TM/ideas/dream-plan/stats/doctor/ask) with clean stdout, captured logs and JSON reports; `--json` gives machine-readable output for scripts. See [docs/MCP.md](docs/MCP.md).
 8. **Friendly everywhere** — double-click `kumo.exe` (or run `kumo`) for a clean interactive menu; `kumo studio` opens the dashboard in your browser; native Windows/macOS/Linux file pickers in the dashboard; installers for Windows and Linux.
 9. **Dream (overnight ideas)** — inspired by *sleepytoken*: mines TODO/IDEAS/NOTES files, **source-code TODO/FIXME comments** and your pin queue, turns the best ideas into specs and prompts, optionally runs an external coding agent with timeout, sanitized environment and local git checkpoints, and writes a morning report.
 10. **AI companion & dashboard v3** — `doctor --ai`, `ask`, and a bilingual local web studio with live logs, **page previews**, PDF/EPUB/CBZ/MD/TXT downloads, job cancel, onboarding checklist, settings/glossary editors, novel card, Dream controls and stats.
 
-### Highlights in v0.4.0 ✨
+### Highlights in v0.5.0 ✨
 
-- **Multi-stage quality engine**: `--quality fast|balanced|high|ultra` (also `[style].quality` + dashboard selector). `balanced` (default) = draft + QA + targeted repair; `high` adds a **fidelity audit** + **senior editor review**; `ultra` adds **ruthless critique/revise** + two QA repair rounds.
-- **Story bible (`story-bible.md`)**: auto-discovered next to chapters like `glossary.toml`; generated with `kumo glossary extract <input> --bible` — setting, tone/comedy, character voices & address forms, running gags, continuity notes. Keeps jokes and voices consistent across chapters and works for manga and novels.
-- **Heuristic QA (free, Rust-side)** + targeted AI repair: untranslated lines, missing Persian output, glossary terms (ZWNJ-tolerant), dropped numbers, leftover English, overlong/too-short text, accidental duplicates; reports expose `quality_mode` and `qa_remaining`.
-- **Tuned prompts & typography**: fidelity-first rules; dialogue + colloquial narration contractions vs formal scenes; natural address forms («پادشاهم»، «هیونگ‌نیم»); S-Rank/rankers/ordinal/scanlation-shorthand conventions; Persian orthography polish (ي/ك→ی/ک, punctuation, ZWNJ-safe spacing, digits); look-ahead source lines from the next page.
-- **`--translate-only`**: translate and update cache/TM/report without rendering; review or edit text, then render from cache with zero extra translation calls.
-- **Benchmarked vs legacy KURU on Solo Leveling ch. 135** (latest chapter it translated, same model): blind randomized A/B judge over 48 differing lines → **KUMO v0.4 wins 23, legacy 15, ties 10** (first pass was 23 vs 24); KUMO leaves only 2 no-Persian lines (pure ellipses) vs legacy 7, and transliterates credit blocks. Full report: [docs/QUALITY_EVAL_CH135.md](docs/QUALITY_EVAL_CH135.md) · Guide: [docs/QUALITY.md](docs/QUALITY.md).
-- Keeps everything from v0.3: novel pipeline, flexible outputs (PDF/CBZ/pages/long), rotated bubbles + halo, MCP server, TUI, dashboard v3 + pickers, static Linux & Windows binaries.
+- **Back-translation verification (ultra)**: after fidelity audit → editor review → critique/revise, KUMO translates its Persian back to literal English (blind to the source), compares it with the original and fixes any hidden meaning drift — added/omitted details, wrong subject/tense/negation, numbers, singular/plural, altered jokes. Reports keep `quality_mode` + `qa_remaining`.
+- **Translation editor & learning (human-in-the-loop)**: new dashboard card loads a chapter's `_cache/annotations`, lets you edit any Persian line and save — the cache is updated atomically (source-conflict checked) and **your edits are taught to the translation memory**. CLI `kumo learn <path>` / MCP `kumo_learn` do the same from edited caches, sidecars or novel caches.
+- **Free QA anywhere**: `kumo qa <path> [--json] [--strict]` / MCP `kumo_qa` runs all heuristic checks (untranslated, missing Persian, glossary, numbers, leftover English, length, duplicates) over existing caches with auto-discovered `glossary.toml` — zero AI calls, perfect for CI gating and agents.
+- **Robust vision pipeline**: pages needing OCR are annotated **in parallel** (`ai.vision_concurrency`, default 2) before translation; failing tall slices are **recursively split into overlapping halves** instead of aborting the chapter; annotations get sanitised (reversed/clamped boxes, degenerate drops, rotation ±45°, kind normalisation); extra input formats **GIF/BMP/TIFF**.
+- **Polished outputs**: **PDF bookmarks/outline** for novels (Unicode chapter titles, TOC panel), zero-copy CBZ writer, custom auto-open browser dashboard, TUI, 18 MCP tools, story bible + quality presets, novel pipeline (PDF/EPUB/MD/TXT), long strips, rotated bubbles + halo, static Linux + Windows builds.
+- **Benchmark**: on Solo Leveling ch. 135 (latest chapter translated by the legacy KURU pipeline, same model), blind randomized A/B judge over 48 differing lines → **KUMO wins 23, legacy 15, ties 10**; no-Persian lines 2 (ellipses only) vs 7. Full report: [docs/QUALITY_EVAL_CH135.md](docs/QUALITY_EVAL_CH135.md) · Guide: [docs/QUALITY.md](docs/QUALITY.md).
 
 See [CHANGELOG.md](CHANGELOG.md) for everything.
 
@@ -164,7 +167,7 @@ kumo novel ./book.epub --quality high --bible ./series/story-bible.md
 | `high` | Draft → fidelity audit → editor review → QA repair | ≈3× | final chapters, dialogue/joke-heavy scenes |
 | `ultra` | + ruthless critique/revise + 2 QA repair rounds | ≈4× | flagship releases, quality benchmarks |
 
-The QA pass runs entirely in Rust and flags untranslated lines, missing glossary terms, dropped numbers, leftover English, length anomalies and duplicates; only flagged lines are sent to the AI fixer with the exact problem list. `kumo-report.json` records `quality_mode` and `qa_remaining`. Details, genre tuning tips and workflows: [docs/QUALITY.md](docs/QUALITY.md).
+The QA pass runs entirely in Rust and flags untranslated lines, missing glossary terms, dropped numbers, leftover English, length anomalies and duplicates; only flagged lines are sent to the AI fixer with the exact problem list. `kumo-report.json` records `quality_mode` and `qa_remaining`. Run `kumo qa ./out/chapter --strict` anytime (free) to audit an existing translation; edit lines in the dashboard **Translation editor & learning** card (or cache JSON) and save — KUMO updates the cache and teaches the TM (`kumo learn ./out/chapter`). Details, genre tuning tips and workflows: [docs/QUALITY.md](docs/QUALITY.md).
 
 ### Series glossary & translation memory
 
@@ -234,7 +237,7 @@ kumo novel ./chapters-folder --glossary ./glossary.toml --tone formal
 
 ### KUMO for AI agents (MCP)
 
-`kumo mcp` speaks JSON-RPC 2.0 over stdin/stdout and exposes KUMO as 16 MCP tools: status, annotate, translate, series, novel, glossary list/add/rule/extract, TM stats/search, ideas, Dream plan (dry-run), stats, doctor and ask. stdout carries only protocol messages — translation logs are captured inside tool results. Read-only tools spend no tokens; write tools return structured JSON reports.
+`kumo mcp` speaks JSON-RPC 2.0 over stdin/stdout and exposes KUMO as 18 MCP tools: status, annotate, translate, series, novel, QA, learn, glossary list/add/rule/extract(+bible), TM stats/search, ideas, Dream plan (dry-run), stats, doctor and ask. stdout carries only protocol messages — translation logs are captured inside tool results. Read-only tools spend no tokens; write tools return structured JSON reports.
 
 ```json
 {"mcpServers": {"kumo": {"command": "/path/to/kumo", "args": ["mcp"]}}}
@@ -281,6 +284,8 @@ Details: [docs/DREAM_MODE.md](docs/DREAM_MODE.md).
 | `kumo glossary [--file FILE] list\|add\|remove\|rule\|extract` | Manage series glossaries; `extract [--bible] [--out FILE] [--force]` builds one with AI (and a `story-bible.md` with `--bible`). |
 | `kumo tm stats\|search\|export\|clear` | Inspect/manage translation memory. |
 | `kumo stats [--json]` | Aggregate translation history. |
+| `kumo qa <path> [--glossary FILE] [--json] [--strict]` | Free heuristic QA over caches/sidecars (no AI); `--strict` exits non-zero on issues. |
+| `kumo learn <path> [--json]` | Learn translations from edited caches/sidecars/novel caches into the TM. |
 | `kumo demo` | Offline rendered demo (Persian shaping, PDF & CBZ) — no API needed. |
 | `kumo ask "…" [--file log.txt]` | Ask the configured AI assistant, optionally with a context file. |
 | `kumo ideas [--workspace DIR] [--json]` | Ranked unfinished ideas. |
@@ -351,13 +356,13 @@ CI builds and tests on Linux and Windows. Docs: [Architecture](docs/ARCHITECTURE
 ۶. **حالت رویا (الهام از sleepytoken)** — از فایل‌های TODO/IDEAS/NOTES، کامنت‌های `TODO/FIXME` داخل کد و صف پین ایده‌ها رو درمیاره، بهترین‌ها رو با AI به SPEC و پرامپت تبدیل می‌کنه، اختیاری یه ایجنت کدنویسی رو با مهلت زمانی، محیط پاک‌سازی‌شده و کامیت‌های محلی گیت اجرا می‌کنه و صبح REPORT.md می‌ده.
 ۷. **همراه هوش مصنوعی و داشبورد** — `doctor --ai`، `ask` و داشبورد `kumo ui` با لاگ زنده، **پیش‌نمایش صفحات**، دانلود PDF/CBZ، لغو کار، ویرایشگر تنظیمات و واژه‌نامه، کنترل رویا و آمار.
 
-### تازه‌های نسخه‌ی 0.4.0 ✨
-- **موتور کیفیت چندمرحله‌ای**: `--quality fast|balanced|high|ultra` (در تنظیمات و داشبورد هم قابل انتخاب است). `balanced` (پیش‌فرض) = پیش‌نویس + QA + اصلاح هدفمند؛ `high` = بازبینی وفاداری + ویرایشگر ارشد + QA؛ `ultra` = نقد و اصلاح بی‌رحمانه + تا دو دور QA.
-- **انجیل داستان (`story-bible.md`)**: مثل `glossary.toml` کنار فصل‌ها خودکار پیدا می‌شود و با `kumo glossary extract <input> --bible` ساخته/به‌روز می‌شود — زمینه و لحن، شوخی‌ها، صدا و نحوه‌ی خطاب هر شخصیت، و نکات پیوستگی. برای مانگا و رمان استفاده می‌شود.
-- **QA خودکار و رایگان (Rust) + اصلاح هدفمند با AI**: خط ترجمه‌نشده، نبود متن فارسی، واژه‌های واژه‌نامه (با تحمل نیم‌فاصله)، اعداد جاافتاده، انگلیسی باقی‌مانده، طول غیرعادی و تکرار اشتباه؛ گزارش شامل `quality_mode` و `qa_remaining`.
-- **پرامپت‌ها و تایپوگرافی دقیق‌تر**: وفاداری اول؛ محاوره‌ای طبیعی برای دیالوگ و روایت (در برابر صحنه‌های رسمی)؛ خطاب‌های طبیعی مثل «پادشاهم»/«هیونگ‌نیم»؛ قواعد «شکارچی رتبه S»، اعداد و اردینال‌ها؛ پاک‌سازی املا (ي/ك→ی/ک، نقطه‌گذاری، ارقام فارسی)؛ نگاه به صفحه‌ی بعد برای پیوستگی.
-- **`--translate-only`**: فقط ترجمه و به‌روزرسانی کش/گزارش بدون رندر؛ متن را بازبینی کن و بعد بدون تماس مجدد با AI رندر بگیر.
-- **ارزیابی در برابر KURU قدیمی روی فصل ۱۳۵ سولو لولینگ** (آخرین فصل ترجمه‌شده‌ی تیم قدیم، با همان مدل): در داوری کور و تصادفی A/B روی ۴۸ خط متفاوت، **KUMO v0.4 برنده ۲۳، قدیمی ۱۵، مساوی ۱۰** (پاس اول ۲۳ در برابر ۲۴)؛ خطوط بدون فارسی: ۲ (فقط نقطه‌چین) در برابر ۷؛ و بلوک عوامل به‌جای انگلیسی، فارسی‌نویسی شده. گزارش کامل: `docs/QUALITY_EVAL_CH135.md` و راهنما: `docs/QUALITY.md`.
+### تازه‌های نسخه‌ی 0.5.0 ✨
+- **بازبینی با ترجمه‌ی برگشتی (Back-translation) در حالت ultra**: بعد از بازبینی وفاداری → ویرایشگر → نقد و اصلاح، فارسی فعلی بدون دیدن متن مبدأ به انگلیسی تحت‌اللفظی ترجمه می‌شود و با متن اصلی مقایسه می‌شود تا خطاهای پنهان معنایی (اضافه/حذف جزئیات، فاعل/زمان/منفی‌سازی، اعداد، مفرد/جمع، شوخی) پیدا و اصلاح شوند.
+- **ویرایشگر ترجمه و یادگیری**: کارت جدید در داشبورد، کش فصل (`_cache/annotations`) را باز می‌کند؛ هر خط فارسی را ویرایش و ذخیره کن — کش به‌صورت اتمیک (با بررسی تطابق متن مبدأ) به‌روز می‌شود و **ویرایش‌هایت به حافظه‌ی ترجمه یاد داده می‌شود**. دستور `kumo learn <path>` و ابزار MCP `kumo_learn` همین کار را از CLI/ایجنت انجام می‌دهند.
+- **QA رایگان هر زمان**: `kumo qa <path> [--json] [--strict]` و ابزار MCP `kumo_qa` همه‌ی بررسی‌های خودکار (ترجمه‌نشده، نبود فارسی، واژه‌نامه، اعداد، انگلیسی باقی‌مانده، طول، تکرار) را روی کش‌های موجود اجرا می‌کنند — بدون تماس با AI، عالی برای CI و ایجنت‌ها.
+- **پایپ‌لاین بینایی مقاوم و سریع‌تر**: صفحاتی که نیاز به OCR دارن **موازی** و قبل از ترجمه پردازش می‌شن (`ai.vision_concurrency`، پیش‌فرض ۲)؛ برش‌های بلندِ ناموفق **بازگشتی به دو نیمه‌ی هم‌پوشان تقسیم** می‌شن؛ ورودی‌ها پاک‌سازی می‌شن (کادر معکوس/خارج از محدوده، حذف موارد بی‌ارزش، چرخش ±۴۵°، نوع استاندارد)؛ فرمت‌های **GIF/BMP/TIFF** هم اضافه شدن.
+- **خروجی‌های حرفه‌ای‌تر**: **بوکمارک/فهرست PDF** برای رمان (عنوان‌های یونیکد فصل‌ها، پنل TOC)، نویسنده‌ی CBZ بدون کپی اضافی، ۱۸ ابزار MCP، همراه با همه‌ی قابلیت‌های قبلی: انجیل داستان، حالت‌های کیفیت، رمان (PDF/EPUB/MD/TXT)، نوار بلند وب‌تون، حباب‌های چرخیده، داشبورد و منوی تعاملی.
+- **ارزیابی در برابر KURU قدیمی روی فصل ۱۳۵ سولو لولینگ** (آخرین فصل ترجمه‌شده‌ی تیم قدیم، همان مدل): داوری کور A/B روی ۴۸ خط → **KUMO ۲۳ برد، قدیمی ۱۵ برد، ۱۰ مساوی**؛ خطوط بدون فارسی ۲ (فقط نقطه‌چین) در برابر ۷. گزارش: `docs/QUALITY_EVAL_CH135.md`.
 
 ### شروع سریع
 ```bash
@@ -372,6 +377,8 @@ kumo series ./my-series --output ./my-series-fa --skip-existing
 kumo novel ./book.epub -o ./book-fa --formats pdf,epub,md,txt,pages
 kumo glossary extract ./chapter-01 -o ./glossary.toml --bible   # واژه‌نامه + انجیل داستان
 kumo translate ./chapter-42 -o ./out/ch42 --quality ultra      # بهترین کیفیت ترجمه
+kumo qa ./out/ch42 --strict                # بررسی کیفیت رایگان بدون AI
+kumo learn ./out/ch42                      # یادگیری ویرایش‌ها در حافظه‌ی ترجمه
 kumo studio                                # داشبورد + باز شدن خودکار مرورگر
 claude mcp add kumo -- kumo mcp            # استفاده توسط ایجنت‌های هوش مصنوعی
 ```

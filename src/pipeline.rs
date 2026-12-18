@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::ai::AiClient;
 use crate::annotate::{
     annotate_page_vision, annotations_to_json, cache_file, demo_page_image, is_image_path,
     load_sidecar,
@@ -16,7 +17,7 @@ use crate::config::{ensure_dir, Config};
 use crate::glossary::{self, GlossaryFile};
 use crate::i18n::{tr, Lang};
 use crate::model::{parse_annotations, Bubble};
-use crate::pdf::{encode_jpeg, write_cbz_with_info, write_pdf_refs, ComicInfo, JpegPage};
+use crate::pdf::{encode_jpeg, write_cbz_refs, write_pdf_refs, ComicInfo, JpegPage};
 use crate::render::{make_end_page, render_page};
 use crate::text::TextEngine;
 use crate::tm::{self, TranslationMemory};
@@ -550,7 +551,73 @@ pub fn run_translate_with_log(
     let mut total_qa_remaining = 0usize;
     let mut min_font_overall = 999.0f32;
     let mut history: Vec<(String, String)> = Vec::new();
-    let mut annotate_secs = 0.0f64;
+
+    // --- parallel vision prefetch for pages that have neither cache nor sidecar ---
+    let prefetch_t0 = Instant::now();
+    let prefetch_secs: f64;
+    let mut prefetched: Vec<Option<std::result::Result<Vec<Bubble>, String>>> =
+        (0..pages.len()).map(|_| None).collect();
+    {
+        let mut need: Vec<usize> = Vec::new();
+        for (pi, page_path) in pages.iter().enumerate() {
+            let cache_loaded = !opts.force && cache_file(&cache_dir, page_path).exists();
+            let has_sidecar = if cache_loaded {
+                false
+            } else {
+                load_sidecar(page_path).is_some()
+            };
+            if !cache_loaded && !has_sidecar {
+                need.push(pi);
+            }
+        }
+        if !need.is_empty() {
+            if let Err(e) = AiClient::from_config(&cfg, true) {
+                if e.to_string().contains("VISION_MODEL_MISSING") {
+                    bail!("{}", tr(lang, "pipeline.vision_no_model"));
+                }
+                return Err(e);
+            }
+            let workers = (cfg.ai.vision_concurrency.clamp(1, 4) as usize).min(need.len());
+            log(&format!(
+                "annotating {} page(s) with vision AI ({} concurrent)…",
+                need.len(),
+                workers
+            ));
+            let queue: std::sync::Mutex<std::collections::VecDeque<usize>> =
+                std::sync::Mutex::new(std::collections::VecDeque::from(need));
+            type PrefetchItem = (usize, std::result::Result<Vec<Bubble>, String>, Vec<String>);
+            let results: std::sync::Mutex<Vec<PrefetchItem>> = std::sync::Mutex::new(Vec::new());
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    let queue = &queue;
+                    let results = &results;
+                    let cfg_ref = &cfg;
+                    let pages_ref = &pages;
+                    scope.spawn(move || loop {
+                        let next = { queue.lock().unwrap().pop_front() };
+                        let Some(pi) = next else { break };
+                        let logs = std::cell::RefCell::new(Vec::<String>::new());
+                        let r = annotate_page_vision(&pages_ref[pi], cfg_ref, &|m: &str| {
+                            logs.borrow_mut().push(m.to_string())
+                        })
+                        .map_err(|e| format!("{e:#}"));
+                        results.lock().unwrap().push((pi, r, logs.into_inner()));
+                    });
+                }
+            });
+            let mut res = results.into_inner().unwrap_or_default();
+            res.sort_by_key(|(i, _, _)| *i);
+            for (pi, r, logs) in res {
+                for l in logs {
+                    log(&l);
+                }
+                prefetched[pi] = Some(r);
+            }
+        }
+        prefetch_secs = prefetch_t0.elapsed().as_secs_f64();
+    }
+
+    let mut annotate_secs = prefetch_secs;
     let mut translate_secs = 0.0f64;
     let mut render_secs = 0.0f64;
     let mut package_secs = 0.0f64;
@@ -586,18 +653,28 @@ pub fn run_translate_with_log(
                 stem,
                 tr(lang, "translate.annotating")
             ));
-            let t0 = Instant::now();
-            let ann = annotate_page_vision(&image_path, &cfg, log);
-            annotate_secs += t0.elapsed().as_secs_f64();
-            match ann {
-                Ok(b) => bubbles = b,
-                Err(e) if e.to_string().contains("VISION_MODEL_MISSING") => {
-                    bail!("{}", tr(lang, "pipeline.vision_no_model"))
-                }
-                Err(e) => {
-                    return Err(e).with_context(|| {
+            match prefetched[pi].take() {
+                Some(Ok(b)) => bubbles = b,
+                Some(Err(msg)) => {
+                    return Err(anyhow::anyhow!(msg)).with_context(|| {
                         format!("vision annotation failed for {}", image_path.display())
                     })
+                }
+                None => {
+                    let t0 = Instant::now();
+                    let ann = annotate_page_vision(&image_path, &cfg, log);
+                    annotate_secs += t0.elapsed().as_secs_f64();
+                    match ann {
+                        Ok(b) => bubbles = b,
+                        Err(e) if e.to_string().contains("VISION_MODEL_MISSING") => {
+                            bail!("{}", tr(lang, "pipeline.vision_no_model"))
+                        }
+                        Err(e) => {
+                            return Err(e).with_context(|| {
+                                format!("vision annotation failed for {}", image_path.display())
+                            })
+                        }
+                    }
                 }
             }
         }
@@ -831,12 +908,13 @@ pub fn run_translate_with_log(
         pdf_done = pdf_path.display().to_string();
     }
     if formats.iter().any(|f| f == "cbz") {
-        let mut cbz_files: Vec<(String, Vec<u8>)> = chapter_pages
+        // borrow page buffers instead of cloning every JPEG into a second table
+        let mut cbz_refs: Vec<(&str, &[u8])> = chapter_pages
             .iter()
-            .map(|(n, p)| (n.clone(), p.jpeg.clone()))
+            .map(|(n, p)| (n.as_str(), p.jpeg.as_slice()))
             .collect();
         if let Some((n, p)) = &end_page {
-            cbz_files.push((n.clone(), p.jpeg.clone()));
+            cbz_refs.push((n.as_str(), p.jpeg.as_slice()));
         }
         let info = ComicInfo {
             title: base.clone(),
@@ -846,7 +924,7 @@ pub fn run_translate_with_log(
             writer: Some(cfg.branding.team_name.clone()),
             page_count: total_out_pages,
         };
-        write_cbz_with_info(&cbz_path, &cbz_files, Some(&info))?;
+        write_cbz_refs(&cbz_path, &cbz_refs, Some(&info))?;
         cbz_done = cbz_path.display().to_string();
     }
     if formats.iter().any(|f| f == "long") {
@@ -1372,14 +1450,11 @@ pub fn run_demo(cfg: &Config, out: Option<PathBuf>, lang: Lang) -> Result<()> {
         writer: Some(cfg.branding.team_name.clone()),
         page_count: files.len(),
     };
-    write_cbz_with_info(
-        &cbz,
-        &files
-            .iter()
-            .map(|(n, p)| (n.clone(), p.jpeg.clone()))
-            .collect::<Vec<_>>(),
-        Some(&info),
-    )?;
+    let demo_refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, p)| (n.as_str(), p.jpeg.as_slice()))
+        .collect();
+    write_cbz_refs(&cbz, &demo_refs, Some(&info))?;
     log(&format!(
         "{} {} bubble(s), min font {:.1}px",
         tr(lang, "common.done"),
