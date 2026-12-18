@@ -52,7 +52,7 @@ See [CHANGELOG.md](CHANGELOG.md) for everything.
 
 ### Quick start
 
-Download a prebuilt binary from [Releases](https://github.com/khiyarusa/kumo/releases) (Linux `kumo-linux-x86_64`, Windows `kumo-windows-x86_64.exe`) or build from source:
+Download a prebuilt binary from [Releases](https://github.com/khiyarusa/kumo/releases) — Linux `kumo-linux-x86_64` (static musl build, runs on any distro without glibc dependencies) and Windows `kumo-windows-x86_64.exe` — or build from source:
 
 ```bash
 git clone https://github.com/khiyarusa/kumo.git

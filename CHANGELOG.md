@@ -28,7 +28,8 @@
 - Morning report now includes local checkpoint (commit) counts.
 
 **Under the hood**
-- 24 unit/integration tests (TM, glossary, ComicInfo/PDF metadata, corrective parsing, UI config validation, Dream sanitizer & code TODO mining, atomic writes, ...).
+- 25 unit/integration tests (TM, glossary, ComicInfo/PDF metadata, corrective parsing, UI config validation, Dream sanitizer, shell-quote-safe prompt passing & code TODO mining, atomic writes, ...).
+- Release automation: Linux binary is now **statically linked (x86_64-unknown-linux-musl)** so it runs on any Linux distro regardless of glibc version; Windows build remains MSVC x86_64. Each release binary is smoke-tested (`--version`) during the build.
 - `kumo --version` → 0.2.0.
 
 ## v0.1.0 — 2026-12-17
