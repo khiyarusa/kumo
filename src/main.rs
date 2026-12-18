@@ -7,6 +7,7 @@ mod doctor;
 mod dream;
 mod glossary;
 mod i18n;
+mod mcp;
 mod model;
 mod novel;
 mod pdf;
@@ -15,11 +16,13 @@ mod render;
 mod text;
 mod tm;
 mod translate;
+mod tui;
 mod ui;
 mod util;
 
 use anyhow::{anyhow, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use crate::ai::{msg_system, msg_user, AiClient};
@@ -37,7 +40,7 @@ struct Cli {
     #[arg(long, global = true)]
     lang: Option<String>,
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
@@ -219,7 +222,19 @@ enum Cmd {
         port: Option<u16>,
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
+        /// Also open the dashboard in your default browser
+        #[arg(long)]
+        open: bool,
     },
+    /// Start the studio dashboard AND open it in your browser (best for double-click / Windows)
+    Studio {
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+    },
+    /// Run as an MCP (Model Context Protocol) stdio server so AI agents can call KUMO as a tool
+    Mcp,
 }
 
 #[derive(Subcommand)]
@@ -562,6 +577,9 @@ fn run_stats(lang: Lang, json: bool) -> Result<()> {
             series.push(r.series.clone());
         }
     }
+    let nh = novel::load_novel_history();
+    let novel_pages: usize = nh.iter().map(|r| r.pages).sum();
+    let novel_paras: usize = nh.iter().map(|r| r.paragraphs).sum();
     if json {
         println!(
             "{}",
@@ -569,6 +587,7 @@ fn run_stats(lang: Lang, json: bool) -> Result<()> {
                 "runs": hist.len(), "chapters": chapters.len(), "series": series,
                 "pages": pages, "bubbles": bubbles, "translated": translated,
                 "tm_hits": tm_hits, "shortened": shortened, "total_seconds": seconds,
+                "novel": {"runs": nh.len(), "pages": novel_pages, "paragraphs": novel_paras, "history": nh},
                 "history": hist,
             }))?
         );
@@ -625,6 +644,17 @@ fn run_stats(lang: Lang, json: bool) -> Result<()> {
         if fa { "زمان کل" } else { "total time" },
         seconds
     );
+    if !nh.is_empty() {
+        println!(
+            "  {}: {} ({} {}, {} {})",
+            if fa { "رمان‌ها" } else { "novels" },
+            nh.len(),
+            novel_pages,
+            if fa { "صفحه" } else { "pages" },
+            novel_paras,
+            if fa { "پاراگراف" } else { "paragraphs" }
+        );
+    }
     Ok(())
 }
 
@@ -643,7 +673,18 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    match &cli.cmd {
+    let Some(cmd) = cli.cmd.as_ref() else {
+        // Friendly no-argument experience (double-click friendly on Windows):
+        // interactive TTY → clean menu; scripts/pipes → help text.
+        if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+            return tui::run_menu(cli.config.clone(), cli.lang.clone());
+        }
+        let mut c = Cli::command();
+        let _ = c.print_help();
+        println!("\nTips: `kumo studio` opens the dashboard  •  `kumo demo` runs offline  •  `kumo mcp` exposes KUMO to AI agents");
+        return Ok(());
+    };
+    match cmd {
         Cmd::Init {
             api_key,
             base_url,
@@ -954,10 +995,14 @@ fn run() -> Result<()> {
                 None => println!("{}", tr(lang, "report.none")),
             }
         }
-        Cmd::Ui { port, host } => {
-            let (_, lang) = load_cfg(&cli)?;
-            ui::run_ui(cli.config.clone(), cli.lang.clone(), *port, host)?;
-            let _ = lang;
+        Cmd::Ui { port, host, open } => {
+            ui::run_ui(cli.config.clone(), cli.lang.clone(), *port, host, *open)?;
+        }
+        Cmd::Studio { port, host } => {
+            ui::run_ui(cli.config.clone(), cli.lang.clone(), *port, host, true)?;
+        }
+        Cmd::Mcp => {
+            mcp::run_mcp(cli.config.clone(), cli.lang.clone())?;
         }
     }
     Ok(())

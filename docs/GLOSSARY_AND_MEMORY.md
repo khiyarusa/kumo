@@ -88,7 +88,8 @@ Each completed chapter writes `<output>/kumo-report.json` and appends a line to 
 }
 ```
 
-- `translated` counts AI translations; `tm_hits` counts bubbles reused from memory; `shortened` counts auto-shortened bubbles.
+- `translated` counts AI translations; `tm_hits` counts bubbles reused from memory; `shortened` counts auto-shortened bubbles; `formats`, `long_images` and per-stage timings (`annotate_secs`, `translate_secs`, `render_secs`, `package_secs`) are included for optimization.
+- **Novels** reuse the same TM with kind `novel` (paragraphs) and `novel-title` (book/chapter titles); novel runs are saved to `~/.kumo/novel-history.jsonl` and aggregated in `kumo stats` / MCP `kumo_stats` under `novel`.
 - `kumo stats [--json]` aggregates the history (runs, chapters, series, pages, bubbles, AI translations, TM reuses, shortened lines, total time).
 - The dashboard stats strip uses the same data.
 

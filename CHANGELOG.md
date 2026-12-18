@@ -1,5 +1,38 @@
 # Changelog
 
+## v0.3.0 — 2026-12-18
+
+**Novel / light-novel pipeline (`kumo novel`)**
+- New end-to-end novel translator: input `.epub`, `.txt`, `.md`, `.html`/`.xhtml` (UTF-8/UTF-16 with BOM) or a folder of text files; chapter detection for "Chapter N", "Prologue", markdown headings, scene breaks.
+- Dedicated literary prompt (natural dialogue + polished narration, idioms, honorifics, system windows), batched title translation, glossary/TM reuse with kind `novel`, optional AI review, automatic batch halving on failure, resumable per-chapter cache.
+- Outputs: print-ready **A4 PDF** (real Persian typesetting via cosmic-text, cover, chapter headings, page numbers, running headers, dividers), **EPUB 3** (RTL, embedded Vazirmatn Regular/Bold, nav + NCX, cover), **Markdown**, **TXT**, optional preview pages.
+- `kumo stats` and the dashboard now include novels; `[novel]` config section (page size, margins, font size, line height, quality, cover, page numbers, formats).
+
+**Flexible, gorgeous outputs**
+- New `[output] formats` + `kumo translate/series --formats pdf,cbz,pages,long`; **long-strip webtoon export** merges pages (normalising widths, splitting tall strips at 40,000 px), excludes the credits end page.
+- PDF remains the primary high-quality output (Unicode title, honoured `max_width`); CBZ keeps `ComicInfo.xml`; per-page JPGs stay optional; UI has a **Long strip image** toggle and shows long strips as downloadable previews.
+
+**Better bubbles in every state**
+- **Rotated / tilted text**: optional `rotation` (degrees) in annotations, vision prompt and sidecar JSON; text and glass plates rotate together via premultiplied bilinear resampling.
+- **Contrast halo** on busy artwork when text sits directly on detailed backgrounds (measured region busyness), glass plates for narration/SFX/thought, SFX included.
+- Up to **two automatic shortening passes** for overflowing bubbles, re-rendering from a freshly loaded original page (also removes a full-page RGBA clone per page → lower peak memory).
+- Persian digit localisation for AI output (bubble text, review, shorten, novel titles/paragraphs).
+- Natural page sorting (`page2` before `page10`), hidden/junk file filtering (`._*`, `.DS_Store`, `__MACOSX`, `Thumbs.db`) for folders and CBZ/ZIP archives; stale `_source` extraction is cleared.
+- Optimised inpaint diffusion (masked pixels only, reused buffers, no per-pass clones) and per-stage timing breakdown in `kumo-report.json`.
+
+**Agent-first tooling (Linux / MCP)**
+- **`kumo mcp`**: stdio Model Context Protocol server (JSON-RPC 2.0, zero extra deps) exposing 16 tools — `kumo_status`, `kumo_annotate`, `kumo_translate`, `kumo_series`, `kumo_novel`, glossary list/add/rule/extract, TM stats/search, `kumo_ideas`, `kumo_dream_plan`, `kumo_stats`, `kumo_doctor`, `kumo_ask` — with clean stdout, captured logs in results and JSON Schemas.
+- **`--json`** machine-readable stdout for `translate`, `series`, `novel` (logs go to stderr); injectable log sinks across the pipeline.
+
+**Windows & everyday UX**
+- Double-click **`kumo.exe`** (or run `kumo` in a TTY): clean interactive colour menu (manga, series, novel, Studio, offline demo, doctor, setup wizard, Dream) — Enter opens Studio; non-TTY prints help.
+- **`kumo studio`** starts the dashboard and opens the default browser automatically (Windows `start`, macOS `open`, Linux `xdg-open`).
+- Native **file/folder pickers** in the dashboard (Windows PowerShell dialogs, macOS osascript, Linux zenity/kdialog) for inputs, outputs, glossaries and cover images; **Open folder** button reveals job outputs in Explorer/Finder.
+- `scripts/install-windows.ps1` (downloads latest exe, adds to PATH, creates Start Menu + Desktop shortcuts, launches Studio) and `scripts/install-linux.sh`.
+- Dashboard v3: onboarding checklist for first-run, missing-vision-model hint, **Novel card** with format checkboxes, previews & downloads (PDF/EPUB/MD/TXT/report), long-strip previews, output/novel settings, EPUBCheck-friendly output files, fully bilingual EN/FA RTL.
+- `kumo-report.json`/`novel-report.json`; `scripts/` and new docs: [NOVEL.md](docs/NOVEL.md), [MCP.md](docs/MCP.md), [KURU_COMPARISON.md](docs/KURU_COMPARISON.md).
+- 37+ unit/integration tests (novel splitting/HTML/EPUB roundtrip/mock pipeline, TM, glossary, rotation-safe helpers, MCP protocol, TUI helpers, natural sort, formats, long strip packing, ...); tested with 42 real-browser UI checks.
+
 ## v0.2.0 — 2026-12-17
 
 **Translation quality & memory**

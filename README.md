@@ -15,33 +15,44 @@
 ---
 
 <div align="center">
-  <img src="docs/assets/dashboard.png" alt="KUMO Studio dashboard (English)" width="880">
+  <img src="docs/assets/dashboard.png" alt="KUMO Studio dashboard — manga translation" width="880">
   <br>
-  <sub>KUMO Studio dashboard — live job log, rendered page previews, PDF/CBZ downloads, settings &amp; AI tools.<br>داشبورد استودیوی کومو — لاگ زنده، پیش‌نمایش صفحات، دانلود PDF/CBZ، تنظیمات و ابزارهای هوش مصنوعی.</sub>
+  <sub>Manga &amp; webtoon translation — live logs, previews, PDF/CBZ/long-strip downloads, native file pickers.<br>ترجمه‌ی مانگا و وب‌تون — لاگ زنده، پیش‌نمایش، دانلود PDF/CBZ/نوار بلند و انتخابگر بومی فایل.</sub>
+  <br><br>
+  <img src="docs/assets/dashboard-novel.png" alt="KUMO Studio — novel translation card" width="880">
+  <br>
+  <sub>Novel pipeline — EPUB/TXT/MD → A4 PDF, EPUB 3, Markdown with preview pages.<br>پایپ‌لاین رمان — EPUB/TXT/MD ← PDF چاپی، EPUB 3 و Markdown با پیش‌نمایش صفحات.</sub>
+  <br><br>
+  <img src="docs/assets/dashboard-fa.png" alt="KUMO Studio dashboard (Persian, RTL)" width="880">
+  <br>
+  <sub>Full RTL Persian interface · رابط کاملاً راست‌به‌چپ فارسی.</sub>
 </div>
 
 ---
 
 ## English
 
-KUMO is a complete, local-first translation studio for manga & manhwa chapters. One small native binary replaces fragile browser automation and a pile of scripts:
+KUMO is a complete, local-first translation studio for **manga, manhwa/webtoons and light novels**. One small native binary replaces fragile browser automation and a pile of scripts:
 
-1. **Read** — sends each page (or overlapping slices of tall webtoon strips) to any vision-capable OpenAI-compatible model and gets structured bubbles (`speech | narration | thought | system | shout | sfx`, text, box), with retries and merge/dedupe. Or bring your own OCR as sidecar JSON.
-2. **Translate** — scene-aware batches with KUMO's Persian scanlation style guide, per-series glossary, cross-page history, correction-aware retries, optional review pass, **translation memory** and **auto-shorten** for overflowing bubbles.
-3. **Render** — removes original lettering with a stroke-only diffusion inpaint, then typesets shaped Persian/Arabic text (RTL, ZWNJ, Nastaliq/display fonts, auto-fit inside bubbles, contrast-aware colours, glass plates for narration/SFX).
-4. **Package** — JPEG pages, a paginated PDF (long webtoon strips split cleanly, Unicode title metadata) and a CBZ with **ComicInfo.xml**, plus an optional fully procedural KUMO end page.
-5. **Series workflow** — `kumo series` translates a whole folder of chapters with a shared glossary, TM reuse and resume (`--skip-existing`).
-6. **Dream (overnight ideas)** — inspired by *sleepytoken*: mines TODO/IDEAS/NOTES files, **source-code TODO/FIXME comments** and your pin queue, turns the best ideas into specs and prompts, optionally runs an external coding agent with timeout, sanitized environment and local git checkpoints, and writes a morning report.
-7. **AI companion & dashboard** — `doctor --ai`, `ask`, and a bilingual local web studio (`kumo ui`) with live logs, **page previews**, PDF/CBZ downloads, job cancel, settings editor, glossary editor, dream controls and stats.
+1. **Read** — sends each page (or overlapping slices of tall webtoon strips) to any vision-capable OpenAI-compatible model and gets structured bubbles (`speech | narration | thought | system | shout | sfx`, text, box, optional tilt), with corrective retries and merge/dedupe. Or bring your own OCR as sidecar JSON.
+2. **Translate** — scene-aware batches with KUMO's Persian scanlation style guide, per-series glossary, cross-page history, correction-aware retries, optional review pass, **translation memory**, **auto-shorten** for overflowing bubbles and Persian digit localisation.
+3. **Render** — removes original lettering with a stroke-only diffusion inpaint, then typesets shaped Persian/Arabic text (RTL, ZWNJ, Nastaliq/display fonts, auto-fit inside bubbles, **rotated/tilted bubbles**, contrast halo on busy art, glass plates for narration/SFX, contrast-aware colours).
+4. **Package** — choose any mix of **PDF** (primary high-quality output: long strips split cleanly, Unicode metadata), **CBZ** (with **ComicInfo.xml**), **JPG pages** and merged **long-strip webtoon images** (`--formats pdf,cbz,pages,long`), plus an optional fully procedural KUMO end page.
+5. **Novels** — `kumo novel` turns EPUB, TXT, Markdown or HTML books into a print-ready A4 **PDF**, **EPUB 3** (RTL, embedded Vazirmatn, cover), **Markdown** and **TXT** with a literary Persian prompt, batched titles, glossary/TM reuse, optional review and resumable chapter caches. See [docs/NOVEL.md](docs/NOVEL.md).
+6. **Series workflow** — `kumo series` translates a whole folder of chapters with a shared glossary, TM reuse and resume (`--skip-existing`).
+7. **Agent tooling (MCP)** — `kumo mcp` runs a stdio Model Context Protocol server exposing 16 tools (`kumo_status`, `kumo_annotate`, `kumo_translate`, `kumo_series`, `kumo_novel`, glossary/TM/ideas/dream-plan/stats/doctor/ask) with clean stdout, captured logs and JSON reports; `--json` gives machine-readable output for scripts. See [docs/MCP.md](docs/MCP.md).
+8. **Friendly everywhere** — double-click `kumo.exe` (or run `kumo`) for a clean interactive menu; `kumo studio` opens the dashboard in your browser; native Windows/macOS/Linux file pickers in the dashboard; installers for Windows and Linux.
+9. **Dream (overnight ideas)** — inspired by *sleepytoken*: mines TODO/IDEAS/NOTES files, **source-code TODO/FIXME comments** and your pin queue, turns the best ideas into specs and prompts, optionally runs an external coding agent with timeout, sanitized environment and local git checkpoints, and writes a morning report.
+10. **AI companion & dashboard v3** — `doctor --ai`, `ask`, and a bilingual local web studio with live logs, **page previews**, PDF/EPUB/CBZ/MD/TXT downloads, job cancel, onboarding checklist, settings/glossary editors, novel card, Dream controls and stats.
 
-### Highlights in v0.2.0 ✨
+### Highlights in v0.3.0 ✨
 
-- **Translation memory** (`~/.kumo/tm.json`): exact + conservative fuzzy reuse across chapters, no AI call for remembered lines. `kumo tm stats|search|export|clear`.
-- **Per-series glossary** (`glossary.toml`): auto-discovered next to chapters, merged with config rules; build one with AI via `kumo glossary extract`.
-- **Auto-shorten & corrective retries**: overflowing lines get one AI shortening pass and a clean re-render; malformed model replies are shown back to the model with the exact error instead of failing blindly.
-- **ComicInfo.xml** inside CBZ, **UTF-16 PDF titles**, atomic writes everywhere, per-chapter `kumo-report.json` + `kumo stats`.
-- **Dashboard v2**: page thumbnails with lightbox links, downloads, cancel jobs, full settings/glossary editors, threaded server, redesigned EN/FA RTL interface.
-- **Dream hardening**: code TODO mining, sanitized agent environment, mandatory safety rules, deadline-aware task timeouts, checkpoint counts in the report.
+- **`kumo novel`**: EPUB/TXT/MD/HTML/folder → gorgeous A4 PDF + EPUB 3 + Markdown + TXT, literary Persian prompt, batched titles, review pass, TM/glossary reuse, resumable caches.
+- **Flexible outputs & webtoon long strips**: `[output].formats` / `--formats pdf,cbz,pages,long`; long-strip exporter normalises widths and splits tall strips at 40,000 px; PDF stays the primary high-quality option.
+- **Bubbles in every state**: rotated text + rotated glass plates, contrast halo on busy artwork, two auto-shorten passes, natural page sorting (`page2` < `page10`), junk/hidden file filtering in folders & CBZ/ZIP, faster inpainting and lower peak memory.
+- **AI-agent ready**: `kumo mcp` (16 MCP tools, pure Rust stdio JSON-RPC), `--json` flags, per-stage timing in reports.
+- **Windows-friendly**: interactive double-click menu, `kumo studio` auto-opens the browser, native file/folder pickers (PowerShell), "Open folder" in Explorer, Start Menu/Desktop installer script, static musl Linux binary + `install-linux.sh`.
+- **Dashboard v3**: onboarding checklist, Novel card with previews, long-strip previews/downloads, output & novel settings, fully bilingual EN/FA RTL.
 
 See [CHANGELOG.md](CHANGELOG.md) for everything.
 
@@ -52,7 +63,21 @@ See [CHANGELOG.md](CHANGELOG.md) for everything.
 
 ### Quick start
 
-Download a prebuilt binary from [Releases](https://github.com/khiyarusa/kumo/releases) — Linux `kumo-linux-x86_64` (static musl build, runs on any distro without glibc dependencies) and Windows `kumo-windows-x86_64.exe` — or build from source:
+**Windows (one line, PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/khiyarusa/kumo/main/scripts/install-windows.ps1 | iex
+```
+
+This installs `kumo.exe` to `%LOCALAPPDATA%\KUMO`, adds it to your PATH, creates **KUMO Studio** shortcuts and launches the dashboard. You can also just download `kumo-windows-x86_64.exe` and double-click it — a clean colour menu opens (Enter = Studio dashboard in your browser).
+
+**Linux (one line):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/khiyarusa/kumo/main/scripts/install-linux.sh | bash
+```
+
+Or download prebuilt binaries from [Releases](https://github.com/khiyarusa/kumo/releases) — Linux `kumo-linux-x86_64` (static musl build, runs on any distro without glibc dependencies) and Windows `kumo-windows-x86_64.exe` — or build from source:
 
 ```bash
 git clone https://github.com/khiyarusa/kumo.git
@@ -77,11 +102,14 @@ kumo init \
   --ui-lang fa --target-lang fa
 ```
 
-Translate a chapter folder, CBZ or single image:
+Translate a chapter folder, CBZ or single image (PDF is the primary output; add CBZ/pages/long strip as needed):
 
 ```bash
 kumo translate ./chapter-42 --output ./out/ch42
 # → pages/*.jpg, ch42-fa.pdf, ch42-fa.cbz, kumo-report.json
+
+# webtoon long-strip export + agent-friendly JSON report
+kumo translate ./chapter-42 -o ./out/ch42 --formats pdf,long --json
 ```
 
 Translate a whole series (chapter folders and/or `.cbz` files inside one folder):
@@ -90,11 +118,26 @@ Translate a whole series (chapter folders and/or `.cbz` files inside one folder)
 kumo series ./my-series --output ./my-series-fa --skip-existing
 ```
 
-Open the bilingual dashboard:
+Translate a light novel / web novel into PDF + EPUB + Markdown (+ TXT, preview pages):
 
 ```bash
-kumo ui   # http://127.0.0.1:8787
+kumo novel ./book.epub -o ./out/book --formats all --author "A. Writer"
 ```
+
+Open the bilingual dashboard (or `kumo studio` to also open your browser):
+
+```bash
+kumo studio   # http://127.0.0.1:8787 (opens browser)
+kumo ui       # server only
+```
+
+Use KUMO from an AI agent (Claude Code, Codex, Cursor, custom MCP clients):
+
+```bash
+claude mcp add kumo -- kumo mcp
+```
+
+See [docs/MCP.md](docs/MCP.md).
 
 ### Series glossary & translation memory
 
@@ -150,6 +193,28 @@ Details: [docs/GLOSSARY_AND_MEMORY.md](docs/GLOSSARY_AND_MEMORY.md).
 - Luminance-aware ink choices; dark glass plates for narration/SFX with underlying lettering cleaned so nothing ghosts through.
 - Configurable branding/end page: team name, channel, creator, optional custom image.
 
+### Novels (`kumo novel`)
+
+```bash
+kumo novel ./book.epub -o ./book-fa --formats pdf,epub,md,txt,pages
+kumo novel ./chapters-folder --glossary ./glossary.toml --tone formal
+```
+
+- Inputs: `.epub` (spine order + metadata), `.txt` (UTF-8/UTF-16 BOM; chapter headings like `Chapter 12`, `Prologue`, `فصل ۱۲`; scene breaks `* * *`), `.md` (headings, links, quotes), `.html`/`.xhtml`, or a folder of text files.
+- Literary Persian prompt (polished narration + natural dialogue, idioms, system windows), glossary/TM reuse (`novel` / `novel-title` kinds), titles translated in one batch, failed batches auto-halved, optional `style.review`, per-chapter cache.
+- Outputs: A4 **PDF** (aura cover, Nastaliq title, chapter headings, page numbers, running headers, `❖` scene breaks), **EPUB 3** (embedded Vazirmatn, RTL CSS, nav + NCX, cover), **Markdown**, **TXT**, preview pages; `novel-report.json` + novel stats.
+- Full guide: [docs/NOVEL.md](docs/NOVEL.md).
+
+### KUMO for AI agents (MCP)
+
+`kumo mcp` speaks JSON-RPC 2.0 over stdin/stdout and exposes KUMO as 16 MCP tools: status, annotate, translate, series, novel, glossary list/add/rule/extract, TM stats/search, ideas, Dream plan (dry-run), stats, doctor and ask. stdout carries only protocol messages — translation logs are captured inside tool results. Read-only tools spend no tokens; write tools return structured JSON reports.
+
+```json
+{"mcpServers": {"kumo": {"command": "/path/to/kumo", "args": ["mcp"]}}}
+```
+
+Details and tool schemas: [docs/MCP.md](docs/MCP.md).
+
 ### KUMO Dream 🌙
 
 ```bash
@@ -183,8 +248,9 @@ Details: [docs/DREAM_MODE.md](docs/DREAM_MODE.md).
 | `kumo init` | Create/update config (`api_key`, `base_url`, `model`, `vision_model`, languages). |
 | `kumo config [--json]` | Show active config (API key redacted). |
 | `kumo doctor [--ai] [--json]` | Check fonts, folders, tools, API connectivity; `--ai` asks the model to debug your setup. |
-| `kumo translate <input> [-o out] [--mock] [--force] [--no-end-page] [--annotations-only] [--glossary FILE] [--series NAME]` | Full translation pipeline for a folder, CBZ/ZIP or image. |
-| `kumo series <folder> [-o out] [--mock] [--force] [--no-end-page] [--skip-existing] [--glossary FILE]` | Translate every chapter folder / CBZ in a series. |
+| `kumo translate <input> [-o out] [--formats pdf,cbz,pages,long] [--json] [--mock] [--force] [--no-end-page] [--annotations-only] [--glossary FILE] [--series NAME]` | Full translation pipeline for a folder, CBZ/ZIP or image. |
+| `kumo series <folder> [-o out] [--formats …] [--json] [--mock] [--force] [--no-end-page] [--skip-existing] [--glossary FILE]` | Translate every chapter folder / CBZ in a series. |
+| `kumo novel <input> [-o out] [--formats pdf,epub,md,txt,pages] [--title T] [--author A] [--tone formal\|colloquial] [--glossary FILE] [--mock] [--force] [--json]` | Translate a light novel / web novel (EPUB/TXT/MD/HTML/folder) to PDF, EPUB, MD, TXT. |
 | `kumo glossary [--file FILE] list\|add\|remove\|rule\|extract` | Manage series glossaries; `extract` builds one with AI. |
 | `kumo tm stats\|search\|export\|clear` | Inspect/manage translation memory. |
 | `kumo stats [--json]` | Aggregate translation history. |
@@ -194,20 +260,34 @@ Details: [docs/DREAM_MODE.md](docs/DREAM_MODE.md).
 | `kumo pin "idea"` | Queue an idea for the next Dream night. |
 | `kumo dream [--until HH:MM] [--duration 90m] [--max-tasks N] [--dry-run] [--agent CMD] [--mock]` | Overnight idea → spec → agent workflow. |
 | `kumo report [--dir DIR]` | Show the latest morning report. |
-| `kumo ui [--port 8787] [--host 127.0.0.1]` | Bilingual local web studio. |
+| `kumo ui [--port 8787] [--host 127.0.0.1] [--open]` | Bilingual local web studio (server). |
+| `kumo studio [--port 8787]` | Start the dashboard and open it in your browser. |
+| `kumo mcp` | Run the MCP stdio server for AI agents. |
+| `kumo` (no arguments) | Friendly interactive menu in a terminal (double-click friendly on Windows). |
 
 Global flags: `--config <path>`, `--lang en|fa`.
 
 ### Output layout
 
 ```
+# manga / manhwa
 <output>/
   _cache/annotations/<stem>.annotations.json   # resumable bubble cache (with translations)
-  pages/001_<stem>.jpg                         # rendered pages
+  pages/001_<stem>.jpg                         # rendered pages (format: pages)
   pages/zzz_kumo_end.jpg                       # optional end page
-  <chapter>-fa.pdf                             # PDF (Unicode title, webtoon strips split)
+  <chapter>-fa.pdf                             # main PDF (Unicode title, long pages split)
   <chapter>-fa.cbz                             # CBZ + ComicInfo.xml
-  kumo-report.json                             # per-run stats
+  <chapter>-fa-long.jpg (or -long-01.jpg …)    # merged webtoon long strip (format: long)
+  kumo-report.json                             # per-run stats + timing breakdown
+
+# novel / light novel
+<output>/
+  _cache/novel/ch-0001.json                    # resumable chapter cache
+  <book>-fa.pdf                                # A4 print-ready PDF (cover + typeset pages)
+  <book>-fa.epub                               # EPUB 3 (RTL, embedded Vazirmatn, cover)
+  <book>-fa.md / <book>-fa.txt                 # selectable text
+  pages/001.jpg …                              # preview pages (format: pages)
+  novel-report.json
 ```
 
 ### Configuration (`~/.kumo/config.toml` or `$KUMO_HOME/config.toml`)
@@ -228,7 +308,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-CI builds and tests on Linux and Windows. Docs: [Architecture](docs/ARCHITECTURE.md) · [Translation & Typography](docs/TRANSLATION.md) · [Glossary & Memory](docs/GLOSSARY_AND_MEMORY.md) · [Dream Mode](docs/DREAM_MODE.md) · [AI Companion](docs/AI_COMPANION.md).
+CI builds and tests on Linux and Windows. Docs: [Architecture](docs/ARCHITECTURE.md) · [Translation & Typography](docs/TRANSLATION.md) · [Glossary & Memory](docs/GLOSSARY_AND_MEMORY.md) · [Novel pipeline](docs/NOVEL.md) · [MCP for AI agents](docs/MCP.md) · [Dream Mode](docs/DREAM_MODE.md) · [AI Companion](docs/AI_COMPANION.md) · [KUMO vs old KURU pipeline](docs/KURU_COMPARISON.md).
 
 ---
 
@@ -244,13 +324,13 @@ CI builds and tests on Linux and Windows. Docs: [Architecture](docs/ARCHITECTURE
 ۶. **حالت رویا (الهام از sleepytoken)** — از فایل‌های TODO/IDEAS/NOTES، کامنت‌های `TODO/FIXME` داخل کد و صف پین ایده‌ها رو درمیاره، بهترین‌ها رو با AI به SPEC و پرامپت تبدیل می‌کنه، اختیاری یه ایجنت کدنویسی رو با مهلت زمانی، محیط پاک‌سازی‌شده و کامیت‌های محلی گیت اجرا می‌کنه و صبح REPORT.md می‌ده.
 ۷. **همراه هوش مصنوعی و داشبورد** — `doctor --ai`، `ask` و داشبورد `kumo ui` با لاگ زنده، **پیش‌نمایش صفحات**، دانلود PDF/CBZ، لغو کار، ویرایشگر تنظیمات و واژه‌نامه، کنترل رویا و آمار.
 
-### تازه‌های نسخه‌ی 0.2.0 ✨
-- **حافظه‌ی ترجمه** (`~/.kumo/tm.json`): استفاده‌ی مجدد دقیق و فازی از خطوط ترجمه‌شده در فصل‌های بعدی بدون تماس با AI؛ `kumo tm stats|search|export|clear`.
-- **واژه‌نامه‌ی هر سری** (`glossary.toml`): کنار فصل‌ها خودکار پیدا می‌شه، با قوانین تنظیمات ادغام می‌شه و با `kumo glossary extract` به‌کمک AI ساخته می‌شه.
-- **کوتاه‌سازی خودکار و تلاش مجدد اصلاحی**: خطوطی که در حباب جا نمی‌شن یک بار با AI کوتاه و دوباره از تصویر اصلی رندر می‌شن؛ پاسخ‌های خراب مدل با نمایش دقیق خطا اصلاح می‌شن.
-- **ComicInfo.xml** داخل CBZ، عنوان یونیکد PDF، نوشتن اتمیک (ضد خرابی ناگهانی)، `kumo-report.json` و `kumo stats`.
-- **داشبورد نسخه‌ی ۲**: پیش‌نمایش صفحات، دانلود خروجی‌ها، لغو کار، ویرایش کامل تنظیمات و واژه‌نامه، سرور چندریسمانی و ظاهر بازطراحی‌شده‌ی دو زبانه با RTL.
-- **رویای امن‌تر**: استخراج TODO از کد، محیط پاک‌سازی‌شده برای ایجنت، قوانین ایمنی اجباری در پرامپت، مهلت زمانی هماهنگ با بودجه و تعداد کامیت‌های محلی در گزارش.
+### تازه‌های نسخه‌ی 0.3.0 ✨
+- **`kumo novel`**: ترجمه‌ی رمان/وب‌نول از EPUB، TXT، Markdown، HTML یا پوشه → PDF چاپی A4 (جلد aura، تیتر نستعلیق، شماره صفحه، سربرگ)، EPUB 3 با فونت وزیرمتن جاسازی‌شده و RTL، Markdown و TXT؛ با پرامپت ادبی فارسی، ترجمه‌ی دسته‌ای عنوان‌ها، واژه‌نامه/حافظه‌ی ترجمه، بازبینی اختیاری و کش قابل‌ادامه.
+- **خروجی‌های منعطف و نوار بلند وب‌تون**: `[output].formats` و `--formats pdf,cbz,pages,long`؛ ادغام صفحات در تصویر طویل با یکسان‌سازی عرض و برش در ۴۰٬۰۰۰ پیکسل؛ PDF همچنان خروجی اصلی و باکیفیت است.
+- **حباب‌ها در هر حالتی**: متن و پلیت چرخیده برای حباب‌های کج، هاله‌ی کنتراست روی آرت شلوغ، دو پاس کوتاه‌سازی خودکار، مرتب‌سازی طبیعی صفحات (`page2` قبل از `page10`)، حذف فایل‌های مخفی/زائد در پوشه و CBZ، inpaint سریع‌تر و مصرف حافظه‌ی کمتر.
+- **آماده برای ایجنت‌های هوش مصنوعی**: `kumo mcp` با ۱۶ ابزار MCP (وضعیت، annotate، ترجمه‌ی فصل/سری/رمان، واژه‌نامه، حافظه‌ی ترجمه، ایده‌ها، برنامه‌ی رویا، آمار، دکتر، پرسش) و خروجی `--json`.
+- **ویندوز راحت و خوش‌دست**: منوی تعاملی رنگی با دابل‌کلیک، `kumo studio` برای باز کردن خودکار داشبورد در مرورگر، انتخابگر بومی فایل/پوشه (پاورشل)، دکمه‌ی «باز کردن پوشه» در Explorer، اسکریپت نصب با شورتکات‌های Start Menu و Desktop.
+- **داشبورد نسخه‌ی ۳**: چک‌لیست شروع سریع، کارت رمان با پیش‌نمایش و دانلود PDF/EPUB/MD، پیش‌نمایش نوار بلند، تنظیمات خروجی و رمان، کاملاً دو زبانه با RTL.
 
 ### شروع سریع
 ```bash
@@ -260,10 +340,15 @@ kumo init --api-key "sk-..." \
   --model "deepseek-chat" \
   --vision-model "مدل-بینایی" \
   --ui-lang fa --target-lang fa
-kumo translate ./chapter-42 --output ./out/ch42
+kumo translate ./chapter-42 --output ./out/ch42 --formats pdf,cbz,pages,long
 kumo series ./my-series --output ./my-series-fa --skip-existing
-kumo ui                                    # داشبورد: http://127.0.0.1:8787
+kumo novel ./book.epub -o ./book-fa --formats pdf,epub,md,txt,pages
+kumo studio                                # داشبورد + باز شدن خودکار مرورگر
+claude mcp add kumo -- kumo mcp            # استفاده توسط ایجنت‌های هوش مصنوعی
 ```
+> ویندوز: کافی است `kumo-windows-x86_64.exe` را دانلود و دابل‌کلیک کنید، یا در PowerShell اجرا کنید:
+> `irm https://raw.githubusercontent.com/khiyarusa/kumo/main/scripts/install-windows.ps1 | iex`
+> لینوکس: `curl -fsSL https://raw.githubusercontent.com/khiyarusa/kumo/main/scripts/install-linux.sh | bash`
 
 ### واژه‌نامه و حافظه‌ی ترجمه
 ```bash

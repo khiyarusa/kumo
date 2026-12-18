@@ -37,7 +37,7 @@ input (folder / CBZ / image)
 
 | Module | Responsibility |
 | --- | --- |
-| `main.rs` | clap CLI, command dispatch (`translate`, `series`, `glossary`, `tm`, `stats`, `dream`, `ui`, ...), global `--config` / `--lang` flags |
+| `main.rs` | clap CLI, command dispatch (`translate`, `series`, `novel`, `glossary`, `tm`, `stats`, `dream`, `ui`, `studio`, `mcp`, ...), optional subcommand → interactive menu, global `--config` / `--lang` flags |
 | `config.rs` | `~/.kumo/config.toml` / `$KUMO_HOME`, env overrides, `load_disk` (no env) for safe dashboard saves, redacted JSON view |
 | `i18n.rs` | English/Persian message table |
 | `ai.rs` | OpenAI-compatible `/chat/completions` client (ureq + rustls), retries/backoff, vision messages, tolerant JSON extraction |
@@ -49,11 +49,14 @@ input (folder / CBZ / image)
 | `text.rs` | cosmic-text shaping/layout/rasterisation for Persian/Arabic, bundled fonts, binary-search auto-fit with overflow reporting |
 | `render.rs` | dominant-colour analysis, stroke diffusion inpaint, glass plates, styling, overflow indices, procedural aura end page |
 | `pdf.rs` | JPEG encoding, streaming minimal PDF writer with long-page splitting + UTF-16 metadata, CBZ writer with `ComicInfo.xml` |
-| `util.rs` | atomic temp-file writes, whitespace normalisation, XML escaping |
-| `pipeline.rs` | chapter/series orchestration, caching, glossary + TM integration, auto-shorten re-render, report/history, offline demo |
+| `novel.rs` | light-novel/web-novel pipeline: EPUB/TXT/MD/HTML/folder readers, chapter & paragraph splitting, literary prompt batching with batch-halving fallback, batch title translation, resumable chapter cache, A4 PDF typesetting (cover, headings, headers/footers), EPUB 3 builder, MD/TXT export |
+| `mcp.rs` | stdio Model Context Protocol server (JSON-RPC 2.0) with 16 tools, JSON Schemas, captured logs, structured JSON results |
+| `tui.rs` | friendly interactive menu for no-argument launches (ANSI colours when supported, bilingual EN/FA) |
+| `util.rs` | atomic temp-file writes, natural sort, junk-file filter, whitespace normalisation, XML/HTML escaping |
+| `pipeline.rs` | chapter/series orchestration, caching, glossary + TM integration, auto-shorten re-render, output formats (pdf/cbz/pages/long strip), natural page ordering/junk filtering, timing, report/history, offline demo |
 | `doctor.rs` | diagnostics + optional AI debugging companion |
 | `dream.rs` | note/code TODO mining, AI/local task picker, spec/plan/prompt files, sanitized external agent runner with timeout and local git checkpoints, morning report |
-| `ui.rs` | threaded `tiny_http` dashboard API, job spawning/log polling/cancel, preview & download serving, settings/glossary editors, embedded bilingual HTML |
+| `ui.rs` | threaded `tiny_http` dashboard API, job spawning (translate/novel/demo/dream)/log polling/cancel, preview & download serving (PDF/EPUB/CBZ/MD/TXT/long strips), settings/glossary editors, native file pickers, reveal-output-folder, embedded bilingual HTML |
 
 ## Request & data flow
 
@@ -89,3 +92,14 @@ input (folder / CBZ / image)
   <chapter>-fa.cbz
   kumo-report.json
 ```
+
+## v0.3 additions
+
+- **Output formats** — `normalize_formats` accepts `pdf, cbz, pages, long` (and `all`). The pipeline keeps rendered pages in memory as `JpegPage`s; `pages` writes JPGs, `pdf`/`cbz` package them (CBZ adds the end page), and `long` merges chapter pages vertically with `export_long_strip` (widths normalised to the widest page, parts split at 40,000 px, end page excluded).
+- **No full-page clone for auto-shorten** — the rendered RGBA page is moved into `render_page`; if overflow requires another pass the original is reloaded from disk. Up to two shortening rounds are attempted.
+- **Rotated bubbles** — `Bubble.rotation` (degrees, ±45) drives rotated text layers and rotated glass plates. A transparent layer is rendered at the bubble size, bilinearly rotated with premultiplied alpha, and blended into the page; plate and text share the same centre.
+- **Contrast halo** — `region_busy` samples the cleaned region: when more than ~22% of pixels differ strongly from the dominant paper colour, non-plate text gets a thin contrasting halo (dark halo for light text, light halo for dark text).
+- **Inpaint performance** — diffusion iterates only over masked pixels using two reusable buffers instead of cloning the full crop each pass; memory and allocations are bounded by the crop, not the page.
+- **Novel pipeline** — `novel.rs` is fully independent of the manga pipeline except for shared TM, glossary, AI client, text engine, JPEG/PDF writer and Config. Rendering uses `TextEngine::measure_prose` + `draw_prose_at` with RTL-aware alignment; a paragraph taller than the column is split at a word boundary, and page breaks happen between paragraphs. EPUB 3 writes `mimetype` first (stored), then container/OPF/nav/NCX/XHTML/CSS/fonts; cover JPEG doubles as `cover-image`.
+- **MCP** — `pipeline::run_translate_with_log`, `run_series_with_log` and `novel::run_novel_with_log` accept a log sink. The MCP server passes a capturing closure (RefCell buffer), never prints to stdout, and returns `{ok, report, logs}` JSON text with `isError` for failures. CLI wrappers print logs to stdout (or stderr with `--json`).
+- **Native pickers & folder reveal** — `/api/pick` invokes PowerShell `System.Windows.Forms` dialogs on Windows, `osascript` on macOS, `zenity`/`kdialog` on Linux; `/api/jobs/open` spawns `explorer`/`open`/`xdg-open` only for tracked job output folders.

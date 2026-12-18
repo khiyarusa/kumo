@@ -9,8 +9,11 @@
    - narration / thought / sfx: original lettering is cleaned first, then a rounded translucent dark glass plate is drawn so nothing ghosts through and clean backgrounds stay clean.
    - text is shaped with `cosmic-text` (bidi + Arabic joining + Nastaliq), binary-searched to fit inside the bubble, and centred line-by-line (RTL-aware).
    - colours are selected from the measured background luminance for guaranteed contrast.
-   - **overflow feedback:** if a line still does not fit at the minimum font size (8 px), the renderer reports its index. With `style.auto_shorten = true` (default) KUMO asks the AI for a ~30% shorter phrasing, accepts it only if it is shorter, updates the cache, and re-renders that page once from the untouched original image. If the shortened text still overflows, a note is logged and the smaller font is kept.
-4. **Packaging** — JPEG quality `render.quality`, PDF max page width `render.max_width` (long strips split at 12,000 pt), CBZ with `ComicInfo.xml`, optional end page (`render.end_page`, disabled by `--no-end-page`).
+   - **tilted bubbles:** if `rotation` is non-zero (±45°), text is rendered on a transparent layer, bilinearly rotated (premultiplied alpha) and blended; glass plates are rotated around the same centre. Vision AI may return `"rotation"` in annotations; sidecar JSON can set it per bubble.
+   - **busy artwork:** when text is drawn directly on detailed art (no glass plate) and more than ~22% of sampled pixels differ strongly from the dominant paper colour, a thin contrasting halo is drawn around glyphs.
+   - **overflow feedback:** if a line still does not fit at the minimum font size (8 px), the renderer reports its index. With `style.auto_shorten = true` (default) KUMO asks the AI for a shorter phrasing, accepts it only if it is shorter, updates the cache, and re-renders from a freshly loaded original image (up to two passes). If the text still overflows, a note is logged and the smaller font is kept.
+   - **digits:** AI output for Persian targets is normalised to Persian digits (۰–۹) before caching/rendering/export (including review, shorten and novel output).
+4. **Packaging** — formats come from `[output].formats` or `--formats` (`pdf`, `cbz`, `pages`, `long`; `all` expands to every format). JPEG quality `render.quality`; PDF max page width `render.max_width` (long pages split at 12,000 pt), CBZ with `ComicInfo.xml`; optional end page (`render.end_page`, disabled by `--no-end-page`); `long` merges rendered chapter pages into tall webtoon strip JPEGs (normalised widths, split at 40,000 px, credits page excluded).
 
 ## Style buckets
 
@@ -64,7 +67,20 @@ See [GLOSSARY_AND_MEMORY.md](GLOSSARY_AND_MEMORY.md). In short: a `glossary.toml
 
 - `type`: `speech | narration | thought | system | shout | sfx`
 - `bbox`: `[x0,y0,x1,y1]` in 0..1000 page coordinates, around the area where translated text should be drawn.
+- `rotation`: optional tilt in degrees, positive = clockwise, clamped to ±45 (default 0).
 - `translated` optional; leave it out to let KUMO translate.
+- Input folders and CBZ/ZIP pages are sorted naturally (`page2` before `page10`); hidden/junk files (`._*`, `.DS_Store`, `__MACOSX`, `Thumbs.db`, `desktop.ini`) are ignored.
+
+## Output formats
+
+| Format | Files | Notes |
+| --- | --- | --- |
+| `pdf` | `<chapter>-fa.pdf` | Primary high-quality output. JPEG pages, Unicode UTF-16 title, long pages split at 12,000 pt, width capped by `render.max_width`. |
+| `cbz` | `<chapter>-fa.cbz` | Stored JPEG pages + `ComicInfo.xml` (title, series, number, language, RTL manga flag, page count, writer). |
+| `pages` | `pages/001_<stem>.jpg`, `pages/zzz_kumo_end.jpg` | Rendered page images (also used for dashboard previews). |
+| `long` | `<chapter>-fa-long.jpg` or `-long-01.jpg`… | Merged webtoon strip; widths normalised to the widest page; parts split at 40,000 px; end page excluded. |
+
+Default `[output].formats = ["pdf", "cbz", "pages"]`; override per run with `--formats pdf,long`.
 
 ## Fonts
 

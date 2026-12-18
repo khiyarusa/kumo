@@ -54,6 +54,16 @@ Rules:
     s
 }
 
+/// Convert ASCII digits to Persian digits for Persian output (style guide consistency).
+pub fn localize_digits(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '0'..='9' => char::from_u32('۰' as u32 + (c as u32 - '0' as u32)).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
+}
+
 pub fn mock_translate(text: &str, target: &str) -> String {
     let t = text.trim();
     if !target.to_lowercase().starts_with("fa") {
@@ -246,10 +256,17 @@ pub fn translate_bubbles(
             match client.chat(&msgs) {
                 Ok(content) => match parse_translation_array(&content, chunk.len(), chunk) {
                     Ok(items) => {
-                        for (idx, text) in items {
-                            if text.is_empty() || idx >= bubbles.len() || !chunk.contains(&idx) {
+                        let fa_target = cfg.target_language.trim().to_lowercase().starts_with("fa");
+                        for (idx, raw_text) in items {
+                            if raw_text.is_empty() || idx >= bubbles.len() || !chunk.contains(&idx)
+                            {
                                 continue;
                             }
+                            let text = if fa_target {
+                                localize_digits(&raw_text)
+                            } else {
+                                raw_text
+                            };
                             let src_short: String = bubbles[idx].text.chars().take(140).collect();
                             let tr_short: String = text.chars().take(180).collect();
                             history.push((src_short, tr_short));
@@ -321,9 +338,14 @@ pub fn translate_bubbles(
             if let Ok(content) = client.chat(&msgs) {
                 match parse_translation_array(&content, chunk.len(), chunk) {
                     Ok(items) => {
+                        let fa_target = target.starts_with("fa");
                         for (idx, text) in items {
                             if !text.is_empty() && idx < bubbles.len() && chunk.contains(&idx) {
-                                bubbles[idx].translated = Some(text);
+                                bubbles[idx].translated = Some(if fa_target {
+                                    localize_digits(&text)
+                                } else {
+                                    text
+                                });
                             }
                         }
                         log(&format!("reviewed {} bubble(s)", chunk.len()));
@@ -374,10 +396,16 @@ Return ONLY a valid JSON array of strings with exactly the same length and order
     let content = client.chat_with(&msgs, cfg.ai.temperature.min(0.5) as f32, cfg.ai.max_tokens)?;
     let parsed = parse_translation_array(&content, ids.len(), &ids)?;
     let mut changed = 0usize;
+    let fa_target = cfg.target_language.trim().to_lowercase().starts_with("fa");
     for (idx, text) in parsed {
         if idx >= bubbles.len() || text.trim().is_empty() {
             continue;
         }
+        let text = if fa_target {
+            localize_digits(&text)
+        } else {
+            text
+        };
         let old_len = bubbles[idx].translation().chars().count();
         let new_len = text.chars().count();
         if new_len < old_len {
@@ -395,6 +423,14 @@ Return ONLY a valid JSON array of strings with exactly the same length and order
 mod tests {
     use super::*;
 
+    #[test]
+    fn persian_digits_are_localised() {
+        assert_eq!(
+            localize_digits("Chapter 12: Level 5 — 100%"),
+            "Chapter ۱۲: Level ۵ — ۱۰۰%"
+        );
+        assert_eq!(localize_digits("بدون عدد"), "بدون عدد");
+    }
     #[test]
     fn parse_handles_index_variants_and_rejects_bad_counts() {
         let ids = vec![2usize, 5, 9];

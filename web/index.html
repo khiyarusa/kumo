@@ -143,6 +143,20 @@ footer{text-align:center;color:rgba(150,170,215,.5);font-size:12px;margin-top:28
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-thumb{background:rgba(130,165,255,.22);border-radius:99px}
 ::-webkit-scrollbar-track{background:transparent}
+
+[hidden]{display:none!important}
+.pickrow{display:flex;gap:6px;align-items:center}
+.pickrow>input{flex:1;min-width:0}
+button.pick{padding:7px 11px;flex:none;font-size:12.5px;line-height:1.5;white-space:nowrap}
+.fbadge{font-size:10.5px;font-weight:800;letter-spacing:.5px;padding:1px 6px;border-radius:6px;background:rgba(140,185,255,.14);border:1px solid rgba(140,185,255,.28);color:var(--cyan);direction:ltr;flex:none}
+.onboard{background:linear-gradient(135deg,rgba(44,58,128,.5),rgba(24,20,62,.72)),var(--panel);border-color:rgba(140,185,255,.35)}
+.ob-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+@media(max-width:820px){.ob-steps{grid-template-columns:1fr}}
+.ob-step{display:flex;gap:11px;align-items:flex-start;background:rgba(6,10,24,.45);border:1px solid var(--line);border-radius:14px;padding:12px}
+.ob-step>b{font-family:'Lalezar',sans-serif;font-size:22px;font-weight:400;color:var(--cyan);line-height:1.2;direction:ltr}
+.ob-step .t{font-weight:700;font-size:13.5px;margin-bottom:2px}
+.ob-step .hint{margin-bottom:8px}
+.warnline{font-size:12.5px;color:#ffe2b8;background:rgba(120,84,20,.18);border:1px solid rgba(255,200,120,.28);border-radius:11px;padding:7px 11px;margin-top:10px}
 </style>
 </head>
 <body>
@@ -170,6 +184,15 @@ footer{text-align:center;color:rgba(150,170,215,.5);font-size:12px;margin-top:28
     <div class="stat"><span class="v" id="stTm">0</span><span class="k" data-i18n="stat_tm">Memory reuses</span></div>
   </div>
 
+  <section id="onboard" class="card span12 onboard" hidden aria-labelledby="h-onboard">
+    <h2 id="h-onboard"><span class="em">🚀</span><span data-i18n="ob_title">Quick start</span><span class="sub" data-i18n="ob_sub">3 steps to your first translated chapter</span></h2>
+    <div class="ob-steps">
+      <div class="ob-step"><b>1</b><div><div class="t" data-i18n="ob_s1">Connect an AI</div><div class="hint" data-i18n="ob_s1d">Add your API base URL, key, chat model and a vision model for automatic bubble reading.</div><button id="obSetBtn" class="small primary" type="button" data-i18n="btn_edit_settings">Edit settings</button></div></div>
+      <div class="ob-step"><b>2</b><div><div class="t" data-i18n="ob_s2">Try the offline demo</div><div class="hint" data-i18n="ob_s2d">See Persian typography, PDF/CBZ and previews without any API call.</div><button id="obDemoBtn" class="small" type="button" data-i18n="ob_demo">Run offline demo</button></div></div>
+      <div class="ob-step"><b>3</b><div><div class="t" data-i18n="ob_s3">Translate or write</div><div class="hint" data-i18n="ob_s3d">Use the manga card below or the novel card for EPUB/TXT/MD books.</div></div></div>
+    </div>
+  </section>
+
   <div class="grid">
     <!-- Translate -->
     <section class="card span8" aria-labelledby="h-translate">
@@ -177,21 +200,33 @@ footer{text-align:center;color:rgba(150,170,215,.5);font-size:12px;margin-top:28
       <div class="formgrid">
         <div>
           <label class="fld" for="trInput" data-i18n="tr_input">Input folder / CBZ / image path</label>
-          <input id="trInput" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="tr_input_ph" placeholder="/path/to/chapter-folder or chapter.cbz">
+          <div class="pickrow">
+            <input id="trInput" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="tr_input_ph" placeholder="/path/to/chapter-folder or chapter.cbz">
+            <button class="pick" type="button" data-pick="trInput" data-mode="folder" data-i18n-title="pick_folder" title="Pick a folder" aria-label="Pick a folder"><span data-i18n="pick_dir">Folder</span></button>
+            <button class="pick" type="button" data-pick="trInput" data-mode="file" data-i18n-title="pick_file" title="Pick a file" aria-label="Pick a file"><span data-i18n="pick_file_short">File</span></button>
+          </div>
         </div>
         <div>
           <label class="fld" for="trOutput" data-i18n="tr_output">Output folder (optional)</label>
-          <input id="trOutput" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="tr_output_ph" placeholder="default: &lt;name&gt;-kumo next to the input">
+          <div class="pickrow">
+            <input id="trOutput" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="tr_output_ph" placeholder="default: &lt;name&gt;-kumo next to the input">
+            <button class="pick" type="button" data-pick="trOutput" data-mode="folder" data-i18n-title="pick_folder" title="Pick a folder" aria-label="Pick a folder"><span data-i18n="pick_dir">Folder</span></button>
+          </div>
         </div>
         <div class="full">
           <label class="fld" for="trGlossary" data-i18n="tr_glossary">Series glossary (optional)</label>
-          <input id="trGlossary" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="tr_glossary_ph" placeholder="auto-discovers glossary.toml next to the chapter">
+          <div class="pickrow">
+            <input id="trGlossary" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="tr_glossary_ph" placeholder="auto-discovers glossary.toml next to the chapter">
+            <button class="pick" type="button" data-pick="trGlossary" data-mode="file" data-i18n-title="pick_file" title="Pick a file" aria-label="Pick a file"><span data-i18n="pick_file_short">File</span></button>
+          </div>
         </div>
       </div>
+      <div id="visionWarn" class="warnline" hidden data-i18n="vision_missing">No vision model set — add one in Settings or provide sidecar JSON files next to pages.</div>
       <div class="row" style="margin-top:10px">
         <label class="chk"><input id="trMock" type="checkbox"> <span data-i18n="tr_mock">Mock offline mode</span></label>
         <label class="chk"><input id="trForce" type="checkbox"> <span data-i18n="tr_force">Ignore cache</span></label>
         <label class="chk"><input id="trNoEnd" type="checkbox"> <span data-i18n="tr_noend">No end page</span></label>
+        <label class="chk"><input id="trLong" type="checkbox"> <span data-i18n="tr_long">Long strip image</span></label>
         <span class="grow"></span>
         <button id="trCancel" class="danger small" type="button" hidden data-i18n="tr_cancel">Cancel job</button>
         <button id="trStart" class="primary" type="button" data-i18n="tr_start">Start translation</button>
@@ -200,7 +235,10 @@ footer{text-align:center;color:rgba(150,170,215,.5);font-size:12px;margin-top:28
       <div id="trResult" class="result" hidden>
         <div class="result-head">
           <span class="t" data-i18n="res_title">Rendered chapter</span>
-          <span class="hint" id="resOut" dir="ltr" style="direction:ltr"></span>
+          <span class="row" style="gap:8px">
+            <span class="hint" id="resOut" dir="ltr" style="direction:ltr"></span>
+            <button id="openOutBtn" class="small" type="button" data-i18n="open_folder">Open folder</button>
+          </span>
         </div>
         <div class="file-links" id="resFiles"></div>
         <div class="thumbs" id="resThumbs"></div>
@@ -224,6 +262,79 @@ footer{text-align:center;color:rgba(150,170,215,.5);font-size:12px;margin-top:28
         <button class="small" id="runDocBtn" type="button" data-i18n="doc_run">Run diagnostics</button>
       </div>
       <p class="hint" style="margin:10px 0 0" data-i18n="status_hint">Everything runs locally on this machine. Keys are stored only in your config file and are never shown back in full.</p>
+    </section>
+
+    <!-- Novel -->
+    <section class="card span8" aria-labelledby="h-novel">
+      <h2 id="h-novel"><span class="em">📚</span><span data-i18n="nv_title">Translate a light novel / web novel</span><span class="sub" id="nvStatus"></span></h2>
+      <div class="formgrid">
+        <div class="full">
+          <label class="fld" for="nvInput" data-i18n="nv_input">Input EPUB / TXT / MD / HTML file or folder</label>
+          <div class="pickrow">
+            <input id="nvInput" type="text" autocomplete="off" spellcheck="false" dir="auto" data-i18n-placeholder="nv_input_ph" placeholder="/path/to/book.epub or /path/to/novel.txt">
+            <button class="pick" type="button" data-pick="nvInput" data-mode="file" data-i18n-title="pick_file" title="Pick a file" aria-label="Pick a file"><span data-i18n="pick_file_short">File</span></button>
+            <button class="pick" type="button" data-pick="nvInput" data-mode="folder" data-i18n-title="pick_folder" title="Pick a folder" aria-label="Pick a folder"><span data-i18n="pick_dir">Folder</span></button>
+          </div>
+        </div>
+        <div>
+          <label class="fld" for="nvOutput" data-i18n="nv_output">Output folder (optional)</label>
+          <div class="pickrow">
+            <input id="nvOutput" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="nv_output_ph" placeholder="default: &lt;name&gt;-kumo-fa">
+            <button class="pick" type="button" data-pick="nvOutput" data-mode="folder" data-i18n-title="pick_folder" title="Pick a folder" aria-label="Pick a folder"><span data-i18n="pick_dir">Folder</span></button>
+          </div>
+        </div>
+        <div>
+          <label class="fld" for="nvGlossary" data-i18n="nv_glossary">Series glossary (optional)</label>
+          <div class="pickrow">
+            <input id="nvGlossary" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="nv_glossary_ph" placeholder="auto-discovers glossary.toml">
+            <button class="pick" type="button" data-pick="nvGlossary" data-mode="file" data-i18n-title="pick_file" title="Pick a file" aria-label="Pick a file"><span data-i18n="pick_file_short">File</span></button>
+          </div>
+        </div>
+        <div>
+          <label class="fld" for="nvTitle" data-i18n="nv_book_title">Book title (optional)</label>
+          <input id="nvTitle" type="text" autocomplete="off" data-i18n-placeholder="nv_book_title_ph" placeholder="override the title from the file">
+        </div>
+        <div>
+          <label class="fld" for="nvAuthor" data-i18n="nv_author">Author (optional)</label>
+          <input id="nvAuthor" type="text" autocomplete="off" data-i18n-placeholder="nv_author_ph" placeholder="shown on cover, PDF, EPUB">
+        </div>
+        <div>
+          <label class="fld" for="nvTone" data-i18n="nv_tone">Tone</label>
+          <select id="nvTone">
+            <option value="" data-i18n="nv_tone_inherit">Use settings</option>
+            <option value="colloquial" data-i18n="set_tone_colloquial">Colloquial (natural scanlation)</option>
+            <option value="formal" data-i18n="set_tone_formal">Formal / literary</option>
+          </select>
+        </div>
+        <div>
+          <label class="fld" for="nvSeries" data-i18n="nv_series">Series / universe name (optional)</label>
+          <input id="nvSeries" type="text" autocomplete="off" placeholder="e.g. Solo Leveling">
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label class="chk"><input id="nvFmtPdf" type="checkbox" checked> PDF</label>
+        <label class="chk"><input id="nvFmtEpub" type="checkbox" checked> EPUB</label>
+        <label class="chk"><input id="nvFmtMd" type="checkbox" checked> Markdown</label>
+        <label class="chk"><input id="nvFmtTxt" type="checkbox"> TXT</label>
+        <label class="chk"><input id="nvFmtPages" type="checkbox" checked> <span data-i18n="nv_pages_opt">Preview pages (JPG)</span></label>
+        <label class="chk"><input id="nvMock" type="checkbox"> <span data-i18n="tr_mock">Mock offline mode</span></label>
+        <label class="chk"><input id="nvForce" type="checkbox"> <span data-i18n="tr_force">Ignore cache</span></label>
+        <span class="grow"></span>
+        <button id="nvCancel" class="danger small" type="button" hidden data-i18n="tr_cancel">Cancel job</button>
+        <button id="nvStart" class="primary" type="button" data-i18n="nv_start">Translate novel</button>
+      </div>
+      <pre id="nvLog" data-empty="Novel log will appear here…" aria-live="polite"></pre>
+      <div id="nvResult" class="result" hidden>
+        <div class="result-head">
+          <span class="t" data-i18n="res_novel">Translated novel</span>
+          <span class="row" style="gap:8px">
+            <span class="hint" id="nvOut" dir="ltr" style="direction:ltr"></span>
+            <button id="nvOpenOutBtn" class="small" type="button" data-i18n="open_folder">Open folder</button>
+          </span>
+        </div>
+        <div class="file-links" id="nvFiles"></div>
+        <div class="thumbs" id="nvThumbs"></div>
+      </div>
     </section>
 
     <!-- Jobs -->
@@ -332,6 +443,30 @@ footer{text-align:center;color:rgba(150,170,215,.5);font-size:12px;margin-top:28
           <label class="chk"><input id="sEndPage" type="checkbox"> <span data-i18n="set_endpage">Append the KUMO end page</span></label>
         </div>
 
+        <div class="sec-title full" data-i18n="set_output">Output &amp; novel</div>
+        <div>
+          <label class="fld" for="sOutFormats" data-i18n="set_out_formats">Manga output formats (pdf,cbz,pages,long)</label>
+          <input id="sOutFormats" type="text" dir="ltr" spellcheck="false" autocomplete="off">
+        </div>
+        <div>
+          <label class="fld" for="sNovelFormats" data-i18n="set_novel_formats">Novel output formats (pdf,epub,md,txt,pages)</label>
+          <input id="sNovelFormats" type="text" dir="ltr" spellcheck="false" autocomplete="off">
+        </div>
+        <div>
+          <label class="fld" for="sNovelFont" data-i18n="set_novel_font">Novel font size (px)</label>
+          <input id="sNovelFont" type="number" min="14" max="96" step="1" dir="ltr">
+        </div>
+        <div>
+          <label class="fld" for="sNovelLh" data-i18n="set_novel_lh">Novel line height</label>
+          <input id="sNovelLh" type="number" min="1.2" max="3" step="0.05" dir="ltr">
+        </div>
+        <div>
+          <label class="chk"><input id="sNovelCover" type="checkbox"> <span data-i18n="set_novel_cover">Generate novel cover</span></label>
+        </div>
+        <div>
+          <label class="chk"><input id="sNovelNums" type="checkbox"> <span data-i18n="set_novel_nums">Novel page numbers</span></label>
+        </div>
+
         <div class="sec-title full" data-i18n="set_dream">Dream mode</div>
         <div>
           <label class="fld" for="sWorkspace" data-i18n="set_workspace">Workspace folder (TODO / IDEAS / NOTES)</label>
@@ -428,17 +563,25 @@ footer{text-align:center;color:rgba(150,170,215,.5);font-size:12px;margin-top:28
 <script>
 const I18N = {
 en: {
-  app_name:"KUMO Studio", tagline:"AI-powered manga & manhwa translation studio", refresh:"Refresh", api_label:"AI API",
-  stat_runs:"Chapters translated", stat_pages:"Pages typeset", stat_bubbles:"Bubbles rendered", stat_tm:"Translation-memory reuses",
+  app_name:"KUMO Studio", tagline:"AI-powered manga & manhwa translation studio", refresh:"Refresh", api_label_on:"AI API", api_label_off:"AI API · no key",
+  stat_runs:"Chapters & novels", stat_pages:"Pages typeset", stat_bubbles:"Bubbles rendered", stat_tm:"Memory reuses",
   status_title:"Status", status_model:"Model", status_vision:"Vision model", status_base:"Base URL", status_key:"API key", status_target:"Target language", status_workspace:"Dream workspace", status_config:"Config file", btn_edit_settings:"Edit settings", status_notset:"not set",
   status_hint:"Everything runs locally on this machine. Keys are stored only in your config file and are never shown back in full.",
+  ob_title:"Quick start", ob_sub:"3 steps to your first translated chapter",
+  ob_s1:"Connect an AI", ob_s1d:"Add your API base URL, key, chat model and a vision model for automatic bubble reading.",
+  ob_s2:"Try the offline demo", ob_s2d:"See Persian typography, PDF/CBZ and previews without any API call.", ob_demo:"Run offline demo",
+  ob_s3:"Translate or write", ob_s3d:"Use the manga card below or the novel card for EPUB/TXT/MD books.",
+  vision_missing:"No vision model set — add one in Settings (or provide sidecar JSON files next to the pages, or cached annotations).",
+  pick_folder:"Pick a folder", pick_file:"Pick a file", pick_dir:"Folder", pick_file_short:"File", open_folder:"Open folder",
   tr_title:"Translate a chapter", tr_input:"Input folder / CBZ / image path", tr_input_ph:"/path/to/chapter-folder or chapter.cbz", tr_output:"Output folder (optional)", tr_output_ph:"default: <name>-kumo next to the input", tr_glossary:"Series glossary (optional)", tr_glossary_ph:"auto-discovers glossary.toml next to the chapter",
-  tr_mock:"Mock offline mode", tr_force:"Ignore cache", tr_noend:"No end page", tr_start:"Start translation", tr_cancel:"Cancel job",
-  res_title:"Rendered chapter", res_pages:"pages",
+  tr_mock:"Mock offline mode", tr_force:"Ignore cache", tr_noend:"No end page", tr_long:"Long strip image", tr_start:"Start translation", tr_cancel:"Cancel job", res_title:"Rendered chapter",
+  nv_title:"Translate a light novel / web novel", nv_input:"Input EPUB / TXT / MD / HTML file or folder", nv_input_ph:"/path/to/book.epub or /path/to/novel.txt", nv_output:"Output folder (optional)", nv_output_ph:"default: <name>-kumo-fa", nv_glossary:"Series glossary (optional)", nv_glossary_ph:"auto-discovers glossary.toml",
+  nv_book_title:"Book title (optional)", nv_book_title_ph:"override the title from the file", nv_author:"Author (optional)", nv_author_ph:"shown on cover, PDF, EPUB", nv_tone:"Tone", nv_tone_inherit:"Use settings", nv_pages_opt:"Preview pages (JPG)", nv_series:"Series / universe name (optional)", nv_start:"Translate novel", res_novel:"Translated novel",
   jobs_title:"Jobs", jobs_empty:"No jobs in this session yet.", jobs_view:"Log", jobs_cancel:"Cancel", jobs_running:"running", jobs_done:"done", jobs_failed:"failed", jobs_cancelled:"cancelled", jobs_log_empty:"Select a job to see its log…",
   set_title:"Settings", set_hint:"saved to config.toml", set_ai:"AI connection", set_base:"API base URL (OpenAI-compatible)", set_key:"API key", set_key_ph:"leave blank to keep the current key", set_model:"Chat model", set_vision:"Vision model (reads bubbles)", set_temp:"Temperature", set_maxtok:"Max tokens", set_timeout:"Request timeout (seconds)", set_viside:"Vision image max side (px)",
   set_trans:"Translation", set_target:"Target language", set_tone:"Tone", set_tone_colloquial:"Colloquial (natural scanlation)", set_tone_formal:"Formal / literary", set_review:"AI review pass (polish every chapter)", set_autoshorten:"Auto-shorten overflowing bubbles", set_rules:"Extra series style rules (one per line)",
   set_render:"Render & branding", set_quality:"JPEG quality (40–100)", set_maxwidth:"Max PDF page width (pt)", set_team:"Team name", set_channel:"Channel handle", set_creator:"Creator handle", set_endtitle:"End-page title", set_endimage:"Custom end-page image (optional path)", set_endnote:"End-page note", set_endpage:"Append the KUMO end page",
+  set_output:"Output & novel", set_out_formats:"Manga output formats (pdf,cbz,pages,long)", set_novel_formats:"Novel output formats (pdf,epub,md,txt,pages)", set_novel_font:"Novel font size (px)", set_novel_lh:"Novel line height", set_novel_cover:"Generate novel cover", set_novel_nums:"Novel page numbers",
   set_dream:"Dream mode", set_workspace:"Workspace folder (TODO / IDEAS / NOTES)", set_workspace_ph:"empty = current folder", set_agent:"External agent command (optional)", set_maxtasks:"Max tasks per night", set_runmin:"Minutes per task", set_aipicker:"Let AI pick and spec tonight's tasks",
   set_save:"Save settings", set_reset:"Reset form", set_saved:"Settings saved ✓", set_saving:"Saving…", set_failed:"Could not save",
   doc_title:"Doctor & AI debugging", doc_run:"Run diagnostics", doc_ai:"Run with AI diagnosis", doc_thinking:"Diagnosing…",
@@ -447,21 +590,28 @@ en: {
   dream_title:"Dream mode — leftover tokens while you sleep", dream_hint:"Dream mines TODO / IDEAS / NOTES files, source-code TODOs and your pin queue, builds a SPEC.md + PROMPT.md for each task, and optionally runs an external coding agent with a timeout and local git checkpoints. It never pushes, publishes, spends money or reads secrets.",
   pin_ph:"Pin an idea for the next dream night…", pin_btn:"Pin", ideas_refresh:"Refresh ideas", dream_dry:"Dry run", dream_max_label:"tasks", dream_start:"Start dream", dream_cancel:"Cancel dream", report_btn:"Latest report",
   ideas_title:"Ranked ideas", ideas_empty:"No ideas loaded yet.", dream_log_label:"Dream log", report_label:"Morning report",
-  footer:"runs locally, your keys stay on this machine", api_label_on:"AI API", api_label_off:"AI API · no key",
-  copied:"Copied", job_started:"Job started", err_prefix:"Error: "
+  footer:"runs locally, your keys stay on this machine", copied:"Copied", job_started:"Job started", err_prefix:"Error: "
 },
 fa: {
-  app_name:"استودیوی کومو", tagline:"استودیوی ترجمه‌ی مانگا و مانهوا با هوش مصنوعی", refresh:"بروزرسانی", api_label:"API هوش مصنوعی",
-  stat_runs:"فصل ترجمه‌شده", stat_pages:"صفحه‌ی صفحه‌آرایی‌شده", stat_bubbles:"حباب رندر‌شده", stat_tm:"استفاده از حافظه‌ی ترجمه",
+  app_name:"استودیوی کومو", tagline:"استودیوی ترجمه‌ی مانگا و مانهوا با هوش مصنوعی", refresh:"بروزرسانی", api_label_on:"API هوش مصنوعی", api_label_off:"API هوش مصنوعی · بدون کلید",
+  stat_runs:"فصل‌ها و رمان‌ها", stat_pages:"صفحه‌ی صفحه‌آرایی‌شده", stat_bubbles:"حباب رندر‌شده", stat_tm:"استفاده از حافظه‌ی ترجمه",
   status_title:"وضعیت", status_model:"مدل", status_vision:"مدل بینایی", status_base:"آدرس API", status_key:"کلید API", status_target:"زبان مقصد", status_workspace:"پوشه‌ی رویا", status_config:"فایل تنظیمات", btn_edit_settings:"ویرایش تنظیمات", status_notset:"تنظیم نشده",
   status_hint:"همه‌چیز کاملاً محلی روی همین سیستم اجرا می‌شود. کلیدها فقط در فایل تنظیمات تو می‌مانند و هرگز کامل نمایش داده نمی‌شوند.",
+  ob_title:"شروع سریع", ob_sub:"۳ قدم تا اولین فصل ترجمه‌شده",
+  ob_s1:"اتصال هوش مصنوعی", ob_s1d:"آدرس API، کلید، مدل چت و برای خواندن خودکار حباب‌ها یک مدل بینایی تنظیم کن.",
+  ob_s2:"امتحان دموی آفلاین", ob_s2d:"تایپوگرافی فارسی، PDF/CBZ و پیش‌نمایش را بدون تماس با API ببین.", ob_demo:"اجرای دموی آفلاین",
+  ob_s3:"ترجمه یا نوشتن", ob_s3d:"از کارت مانگا در پایین یا کارت رمان برای کتاب‌های EPUB/TXT/MD استفاده کن.",
+  vision_missing:"مدل بینایی تنظیم نشده — در تنظیمات اضافه کن (یا فایل JSON کنار صفحات بگذار یا از کش استفاده کن).",
+  pick_folder:"انتخاب پوشه", pick_file:"انتخاب فایل", pick_dir:"پوشه", pick_file_short:"فایل", open_folder:"باز کردن پوشه",
   tr_title:"ترجمه‌ی یک فصل", tr_input:"مسیر پوشه / فایل CBZ / تصویر", tr_input_ph:"/path/to/chapter-folder یا chapter.cbz", tr_output:"پوشه‌ی خروجی (اختیاری)", tr_output_ph:"پیش‌فرض: <name>-kumo کنار ورودی", tr_glossary:"واژه‌نامه‌ی سری (اختیاری)", tr_glossary_ph:"فایل glossary.toml کنار فصل خودکار پیدا می‌شود",
-  tr_mock:"حالت آزمایشی آفلاین", tr_force:"نادیده‌گرفتن کش", tr_noend:"بدون صفحه‌ی پایان", tr_start:"شروع ترجمه", tr_cancel:"لغو کار",
-  res_title:"فصل رندر‌شده", res_pages:"صفحه",
+  tr_mock:"حالت آزمایشی آفلاین", tr_force:"نادیده‌گرفتن کش", tr_noend:"بدون صفحه‌ی پایان", tr_long:"تصویر نوار بلند (Long strip)", tr_start:"شروع ترجمه", tr_cancel:"لغو کار", res_title:"فصل رندر‌شده",
+  nv_title:"ترجمه‌ی رمان / وب‌نول", nv_input:"فایل EPUB / TXT / MD / HTML یا پوشه", nv_input_ph:"/path/to/book.epub یا novel.txt", nv_output:"پوشه‌ی خروجی (اختیاری)", nv_output_ph:"پیش‌فرض: <name>-kumo-fa", nv_glossary:"واژه‌نامه‌ی سری (اختیاری)", nv_glossary_ph:"فایل glossary.toml خودکار پیدا می‌شود",
+  nv_book_title:"عنوان کتاب (اختیاری)", nv_book_title_ph:"جایگزین عنوان داخل فایل", nv_author:"نویسنده (اختیاری)", nv_author_ph:"روی جلد، PDF و EPUB نمایش داده می‌شود", nv_tone:"لحن", nv_tone_inherit:"طبق تنظیمات", nv_pages_opt:"صفحات پیش‌نمایش (JPG)", nv_series:"نام سری / دنیا (اختیاری)", nv_start:"ترجمه‌ی رمان", res_novel:"رمان ترجمه‌شده",
   jobs_title:"کارها", jobs_empty:"هنوز کاری در این نشست ثبت نشده.", jobs_view:"لاگ", jobs_cancel:"لغو", jobs_running:"در حال اجرا", jobs_done:"انجام شد", jobs_failed:"ناموفق", jobs_cancelled:"لغو شد", jobs_log_empty:"برای دیدن لاگ، یک کار را انتخاب کن…",
   set_title:"تنظیمات", set_hint:"ذخیره در config.toml", set_ai:"اتصال هوش مصنوعی", set_base:"آدرس پایه‌ی API (سازگار با OpenAI)", set_key:"کلید API", set_key_ph:"خالی بگذار تا کلید فعلی حفظ شود", set_model:"مدل چت", set_vision:"مدل بینایی (خواندن حباب‌ها)", set_temp:"دمای مدل", set_maxtok:"حداکثر توکن", set_timeout:"مهلت درخواست (ثانیه)", set_viside:"حداکثر ضلع تصویر بینایی (پیکسل)",
   set_trans:"ترجمه", set_target:"زبان مقصد", set_tone:"لحن", set_tone_colloquial:"محاوره‌ای (طبیعی مثل اسکنلیشن)", set_tone_formal:"رسمی / ادبی", set_review:"بازبینی با AI (پالایش هر فصل)", set_autoshorten:"کوتاه‌سازی خودکار حباب‌های پر", set_rules:"قوانین سبک اضافه‌ی سری (هر خط یک قانون)",
   set_render:"رندر و برندینگ", set_quality:"کیفیت JPEG (۴۰ تا ۱۰۰)", set_maxwidth:"حداکثر عرض صفحه‌ی PDF (pt)", set_team:"نام تیم", set_channel:"آیدی کانال", set_creator:"آیدی سازنده", set_endtitle:"عنوان صفحه‌ی پایان", set_endimage:"تصویر دلخواه صفحه‌ی پایان (مسیر اختیاری)", set_endnote:"یادداشت صفحه‌ی پایان", set_endpage:"افزودن صفحه‌ی پایان کومو",
+  set_output:"خروجی و رمان", set_out_formats:"فرمت‌های خروجی مانگا (pdf,cbz,pages,long)", set_novel_formats:"فرمت‌های خروجی رمان (pdf,epub,md,txt,pages)", set_novel_font:"اندازه‌ی فونت رمان (پیکسل)", set_novel_lh:"فاصله‌ی خطوط رمان", set_novel_cover:"ساخت جلد رمان", set_novel_nums:"شماره‌ی صفحات رمان",
   set_dream:"حالت رویا", set_workspace:"پوشه‌ی کاری (TODO / IDEAS / NOTES)", set_workspace_ph:"خالی = پوشه‌ی جاری", set_agent:"دستور ایجنت خارجی (اختیاری)", set_maxtasks:"حداکثر تسک در هر شب", set_runmin:"دقیقه برای هر تسک", set_aipicker:"هوش مصنوعی تسک‌های امشب را انتخاب و طراحی کند",
   set_save:"ذخیره‌ی تنظیمات", set_reset:"بازنشانی فرم", set_saved:"تنظیمات ذخیره شد ✓", set_saving:"در حال ذخیره…", set_failed:"ذخیره نشد",
   doc_title:"دکتر و عیب‌یابی با هوش مصنوعی", doc_run:"اجرای بررسی", doc_ai:"بررسی با عیب‌یابی هوش مصنوعی", doc_thinking:"در حال عیب‌یابی…",
@@ -470,22 +620,28 @@ fa: {
   dream_title:"حالت رویا — استفاده از توکن‌های باقی‌مانده وقتی خوابی", dream_hint:"رویا فایل‌های TODO / IDEAS / NOTES، کامنت‌های TODO کد و صف پین تو را می‌کاود، برای هر تسک SPEC.md و PROMPT.md می‌سازد و در صورت تنظیم، یک ایجنت کدنویسی خارجی را با مهلت زمانی و کامیت‌های محلی گیت اجرا می‌کند. هرگز push، انتشار، پرداخت پول یا خواندن اسرار انجام نمی‌دهد.",
   pin_ph:"یک ایده برای شب بعدی پین کن…", pin_btn:"پین", ideas_refresh:"بروزرسانی ایده‌ها", dream_dry:"اجرای آزمایشی", dream_max_label:"تسک", dream_start:"شروع رویا", dream_cancel:"لغو رویا", report_btn:"آخرین گزارش",
   ideas_title:"ایده‌های رتبه‌بندی‌شده", ideas_empty:"هنوز ایده‌ای بارگذاری نشده.", dream_log_label:"لاگ رویا", report_label:"گزارش صبحگاهی",
-  footer:"کاملاً محلی اجرا می‌شود؛ کلیدهایت روی همین سیستم می‌مانند", api_label_on:"API هوش مصنوعی", api_label_off:"API هوش مصنوعی · بدون کلید",
-  copied:"کپی شد", job_started:"کار شروع شد", err_prefix:"خطا: "
+  footer:"کاملاً محلی اجرا می‌شود؛ کلیدهایت روی همین سیستم می‌مانند", copied:"کپی شد", job_started:"کار شروع شد", err_prefix:"خطا: "
 }};
 
 let lang = localStorage.getItem('kumo.lang') || 'en';
 let statusData = null, configData = null, settingsDirty = false, glossaryDirty = false;
 let activeJob = null, pollTimer = null, jobsTimer = null;
 let glossaryTerms = [];
+let previewJobs = { tr: null, nv: null };
 
 const $ = id => document.getElementById(id);
+const CARD_IDS = {
+  tr: {start:'trStart', cancel:'trCancel', status:'trStatus', log:'trLog', result:'trResult', out:'resOut', files:'resFiles', thumbs:'resThumbs', open:'openOutBtn'},
+  nv: {start:'nvStart', cancel:'nvCancel', status:'nvStatus', log:'nvLog', result:'nvResult', out:'nvOut', files:'nvFiles', thumbs:'nvThumbs', open:'nvOpenOutBtn'},
+  dream: {start:'dreamStart', cancel:'dreamCancel', status:'dreamStatus', log:'dreamLog'}
+};
 function t(k){ return (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k; }
 function el(tag, cls, text){ const n = document.createElement(tag); if(cls) n.className = cls; if(text !== undefined) n.textContent = text; return n; }
-function toast(msg){ const box = $('toast'); $('toastInner').textContent = msg; box.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => box.classList.remove('show'), 2200); }
+function toast(msg){ const box = $('toast'); $('toastInner').textContent = msg; box.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => box.classList.remove('show'), 2400); }
 function fmtBytes(n){ if(!n && n !== 0) return ''; if(n < 1024) return n + ' B'; if(n < 1048576) return (n/1024).toFixed(1) + ' KB'; return (n/1048576).toFixed(1) + ' MB'; }
 async function api(path, opts){ const r = await fetch(path, opts); return await r.json(); }
 function postJSON(path, body){ return api(path, {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(body)}); }
+function cardOf(kind){ return kind === 'novel' ? 'nv' : kind === 'dream' ? 'dream' : 'tr'; }
 
 function applyLang(){
   document.documentElement.lang = lang;
@@ -493,11 +649,12 @@ function applyLang(){
   document.title = lang === 'fa' ? 'استودیوی کومو' : 'KUMO Studio';
   document.querySelectorAll('[data-i18n]').forEach(n => { const k = n.getAttribute('data-i18n'); if(k && I18N.en[k] !== undefined) n.textContent = t(k); });
   document.querySelectorAll('[data-i18n-placeholder]').forEach(n => { const k = n.getAttribute('data-i18n-placeholder'); if(k) n.placeholder = t(k); });
+  document.querySelectorAll('[data-i18n-title]').forEach(n => { const k = n.getAttribute('data-i18n-title'); if(k){ n.title = t(k); n.setAttribute('aria-label', t(k)); } });
   $('langBtn').textContent = lang === 'en' ? 'فارسی' : 'English';
   const emptyMap = lang === 'fa'
-    ? {trLog:'لاگ کار اینجا نمایش داده می‌شود…', jobsLog:'برای دیدن لاگ، یک کار را انتخاب کن…', docOut:'خروجی بررسی…', askOut:'پاسخ هوش مصنوعی اینجا نمایش داده می‌شود…', dreamLog:'لاگ رویا اینجا نمایش داده می‌شود…', reportOut:'گزارش صبحگاهی اینجا نمایش داده می‌شود…'}
-    : {trLog:'Job log will appear here…', jobsLog:'Select a job to see its log…', docOut:'Diagnostics output…', askOut:'The AI reply will appear here…', dreamLog:'Dream log will appear here…', reportOut:'Morning report will appear here…'};
-  Object.keys(emptyMap).forEach(id => $(id).setAttribute('data-empty', emptyMap[id]));
+    ? {trLog:'لاگ کار اینجا نمایش داده می‌شود…', nvLog:'لاگ رمان اینجا نمایش داده می‌شود…', jobsLog:'برای دیدن لاگ، یک کار را انتخاب کن…', docOut:'خروجی بررسی…', askOut:'پاسخ هوش مصنوعی اینجا نمایش داده می‌شود…', dreamLog:'لاگ رویا اینجا نمایش داده می‌شود…', reportOut:'گزارش صبحگاهی اینجا نمایش داده می‌شود…'}
+    : {trLog:'Job log will appear here…', nvLog:'Novel log will appear here…', jobsLog:'Select a job to see its log…', docOut:'Diagnostics output…', askOut:'The AI reply will appear here…', dreamLog:'Dream log will appear here…', reportOut:'Morning report will appear here…'};
+  Object.keys(emptyMap).forEach(id => { const n = $(id); if(n) n.setAttribute('data-empty', emptyMap[id]); });
   $('refreshBtn').title = t('refresh'); $('refreshBtn').setAttribute('aria-label', t('refresh'));
   $('apiPill').textContent = statusData && statusData.has_key ? t('api_label_on') : t('api_label_off');
   localStorage.setItem('kumo.lang', lang);
@@ -526,9 +683,17 @@ async function loadStatus(){
     $('apiDot').className = 'dot' + (s.has_key ? '' : ' off');
     $('apiPill').textContent = s.has_key ? t('api_label_on') : t('api_label_off');
     const h = s.history || {runs:0, pages:0, bubbles:0};
-    $('stRuns').textContent = h.runs; $('stPages').textContent = h.pages; $('stBubbles').textContent = h.bubbles;
-    try { const st = await api('/api/stats'); if(st.ok) $('stTm').textContent = st.tm_hits || 0; } catch(e){}
-    if(s.public_config){ configData = s.public_config; if(!settingsDirty) fillSettings(configData); if(!glossaryDirty) loadGlossaryFromConfig(); }
+    $('stRuns').textContent = (h.runs || 0) + (h.novel_runs || 0);
+    $('stPages').textContent = (h.pages || 0) + (h.novel_pages || 0);
+    $('stBubbles').textContent = h.bubbles || 0;
+    $('onboard').hidden = !!s.has_key;
+    $('visionWarn').hidden = !(s.has_key && !s.vision_model);
+    try { const st = await api('/api/stats'); if(st.ok) $('stTm').textContent = (st.tm_hits || 0); } catch(e){}
+    if(s.public_config){
+      configData = s.public_config;
+      if(!settingsDirty) fillSettings(configData);
+      if(!glossaryDirty) loadGlossaryFromConfig();
+    }
   }catch(e){ console.error(e); }
 }
 
@@ -548,6 +713,11 @@ function fillSettings(c){
     $('sQuality').value = c.render.quality; $('sMaxWidth').value = c.render.max_width; $('sEndPage').checked = !!c.render.end_page;
     $('sTeam').value = c.branding.team_name || ''; $('sChannel').value = c.branding.channel || ''; $('sCreator').value = c.branding.creator || '';
     $('sEndTitle').value = c.branding.end_page_title || ''; $('sEndImage').value = c.branding.end_page_image || ''; $('sEndNote').value = c.branding.end_page_note || '';
+    $('sOutFormats').value = ((c.output && c.output.formats) || ['pdf','cbz','pages']).join(',');
+    const nv = c.novel || {};
+    $('sNovelFormats').value = (nv.formats || ['pdf','epub','md']).join(',');
+    $('sNovelFont').value = nv.font_size || 38; $('sNovelLh').value = nv.line_height || 1.9;
+    $('sNovelCover').checked = nv.cover !== false; $('sNovelNums').checked = nv.page_numbers !== false;
     $('sWorkspace').value = c.dream.workspace || ''; $('sAgent').value = c.dream.agent_command || '';
     $('sMaxTasks').value = c.dream.max_tasks; $('sRunMin').value = c.dream.run_minutes; $('sAiPicker').checked = !!c.dream.use_ai_picker;
   }catch(e){ console.error(e); }
@@ -561,6 +731,9 @@ function collectSettings(){
     style: { tone: $('sTone').value, review: $('sReview').checked, auto_shorten: $('sAutoShorten').checked,
              extra_rules: $('sRules').value.split('\n').map(x => x.trim()).filter(Boolean) },
     render: { quality: num('sQuality', 92), max_width: num('sMaxWidth', 900), end_page: $('sEndPage').checked },
+    output: { formats: $('sOutFormats').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean) },
+    novel: { formats: $('sNovelFormats').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean),
+             font_size: num('sNovelFont', 38), line_height: num('sNovelLh', 1.9), cover: $('sNovelCover').checked, page_numbers: $('sNovelNums').checked },
     branding: { team_name: $('sTeam').value.trim(), channel: $('sChannel').value.trim(), creator: $('sCreator').value.trim(),
                 end_page_title: $('sEndTitle').value.trim(), end_page_image: $('sEndImage').value.trim(), end_page_note: $('sEndNote').value.trim() },
     dream: { workspace: $('sWorkspace').value.trim(), agent_command: $('sAgent').value.trim(), max_tasks: num('sMaxTasks', 4), run_minutes: num('sRunMin', 45), use_ai_picker: $('sAiPicker').checked }
@@ -634,6 +807,28 @@ async function askAi(){
   finally{ $('askBtn').disabled = false; }
 }
 
+/* ---------- native dialogs & folders ---------- */
+async function pickInto(inputId, mode){
+  const input = $(inputId);
+  if(!input) return;
+  try{
+    const r = await postJSON('/api/pick', {mode: mode || 'file'});
+    if(r.ok && r.path){
+      input.value = r.path;
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+      if($('settingsCard').contains(input)) settingsDirty = true;
+    } else if(r.error){ toast(r.error); }
+  }catch(e){ toast(String(e)); }
+}
+async function openOutput(card){
+  const id = previewJobs[card] || (activeJob && cardOf(activeJob.kind) === card ? activeJob.id : null);
+  if(!id){ toast(t('err_prefix') + 'no job'); return; }
+  try{
+    const r = await postJSON('/api/jobs/open', {id});
+    if(!r.ok) toast(t('err_prefix') + (r.error || ''));
+  }catch(e){ toast(String(e)); }
+}
+
 /* ---------- jobs ---------- */
 function statusClass(status){
   if(!status) return '';
@@ -643,6 +838,7 @@ function statusClass(status){
   return 'chip fail';
 }
 function statusText(status){
+  if(!status) return '';
   if(status.indexOf('running') === 0) return t('jobs_running');
   if(status.indexOf('done') === 0) return t('jobs_done');
   if(status.indexOf('cancel') === 0) return t('jobs_cancelled');
@@ -650,47 +846,70 @@ function statusText(status){
 }
 function stopPoll(){ if(pollTimer){ clearInterval(pollTimer); pollTimer = null; } }
 function setJobButtons(){
-  const running = activeJob && activeJob.running;
-  $('trStart').disabled = !!(running && activeJob.kind === 'translate');
-  $('dreamStart').disabled = !!(running && activeJob.kind === 'dream');
-  $('trCancel').hidden = !(running && activeJob.kind === 'translate');
-  $('dreamCancel').hidden = !(running && activeJob.kind === 'dream');
-  const st = activeJob ? activeJob.status : '';
-  const cls = statusClass(st);
-  const label = st ? statusText(st) : '';
-  $('trStatus').textContent = activeJob && activeJob.kind === 'translate' ? label : '';
-  $('trStatus').className = 'sub ' + (activeJob && activeJob.kind === 'translate' ? cls : '');
-  $('trStatus').style.border = '0'; $('trStatus').style.background = 'none'; $('trStatus').style.padding = '0';
-  $('dreamStatus').textContent = activeJob && activeJob.kind === 'dream' ? label : '';
-  $('dreamStatus').className = 'sub ' + (activeJob && activeJob.kind === 'dream' ? cls : '');
-  $('dreamStatus').style.border = '0'; $('dreamStatus').style.background = 'none'; $('dreamStatus').style.padding = '0';
+  const running = !!(activeJob && activeJob.running);
+  const activeCard = activeJob ? cardOf(activeJob.kind) : null;
+  ['tr','nv','dream'].forEach(card => {
+    const ids = CARD_IDS[card];
+    const start = $(ids.start), cancel = $(ids.cancel), status = $(ids.status);
+    if(start) start.disabled = running && activeCard === card;
+    if(cancel) cancel.hidden = !(running && activeCard === card);
+    if(status){
+      const mine = activeJob && activeCard === card;
+      status.textContent = mine ? statusText(activeJob.status) : '';
+      status.className = 'sub ' + (mine ? statusClass(activeJob.status) : '');
+      status.style.border = '0'; status.style.background = 'none'; status.style.padding = '0';
+    }
+  });
 }
 async function startJob(kind){
+  const card = cardOf(kind);
+  const logEl = $(CARD_IDS[card].log);
   let body = {kind};
   if(kind === 'translate'){
     const input = $('trInput').value.trim();
-    if(!input){ $('trLog').textContent = '⚠️ ' + t('tr_input'); $('trInput').focus(); return; }
+    if(!input){ logEl.textContent = '⚠️ ' + t('tr_input'); $('trInput').focus(); return; }
     body.input = input;
     const out = $('trOutput').value.trim(); if(out) body.output = out;
     const gl = $('trGlossary').value.trim(); if(gl) body.glossary = gl;
     body.mock = $('trMock').checked; body.force = $('trForce').checked; body.no_end_page = $('trNoEnd').checked;
-  } else {
+    body.formats = 'pdf,cbz,pages' + ($('trLong').checked ? ',long' : '');
+  } else if(kind === 'novel'){
+    const input = $('nvInput').value.trim();
+    if(!input){ logEl.textContent = '⚠️ ' + t('nv_input'); $('nvInput').focus(); return; }
+    body.input = input;
+    const out = $('nvOutput').value.trim(); if(out) body.output = out;
+    const gl = $('nvGlossary').value.trim(); if(gl) body.glossary = gl;
+    const title = $('nvTitle').value.trim(); if(title) body.title = title;
+    const author = $('nvAuthor').value.trim(); if(author) body.author = author;
+    const tone = $('nvTone').value; if(tone) body.tone = tone;
+    const series = $('nvSeries').value.trim(); if(series) body.series = series;
+    body.mock = $('nvMock').checked; body.force = $('nvForce').checked;
+    const fmts = [];
+    if($('nvFmtPdf').checked) fmts.push('pdf');
+    if($('nvFmtEpub').checked) fmts.push('epub');
+    if($('nvFmtMd').checked) fmts.push('md');
+    if($('nvFmtTxt').checked) fmts.push('txt');
+    if($('nvFmtPages').checked) fmts.push('pages');
+    if(!fmts.length){ logEl.textContent = '⚠️ ' + t('nv_title'); return; }
+    body.formats = fmts.join(',');
+  } else if(kind === 'dream'){
     body.dry_run = $('dreamDry').checked;
     const m = parseInt($('dreamMax').value, 10); if(m > 0) body.max_tasks = m;
   }
   try{
     const r = await postJSON('/api/jobs', body);
-    if(!r.ok){ (kind === 'translate' ? $('trLog') : $('dreamLog')).textContent = t('err_prefix') + (r.error || ''); return; }
-    if(kind === 'translate'){ $('trLog').textContent = '…'; $('trResult').hidden = true; }
-    else $('dreamLog').textContent = '…';
-    activeJob = {id: r.id, kind, status: 'running', running: true};
+    if(!r.ok){ logEl.textContent = t('err_prefix') + (r.error || ''); return; }
+    logEl.textContent = '…';
+    if(kind === 'translate' || kind === 'demo'){ $('trResult').hidden = true; }
+    if(kind === 'novel'){ $('nvResult').hidden = true; }
+    activeJob = {id: r.id, kind: kind, status: 'running', running: true};
     toast(t('job_started'));
     setJobButtons(); loadJobs();
     stopPoll(); pollTimer = setInterval(() => pollActive(), 1100); pollActive();
-  }catch(e){ (kind === 'translate' ? $('trLog') : $('dreamLog')).textContent = String(e); }
+  }catch(e){ logEl.textContent = String(e); }
 }
 async function pollActive(){
-  if(!activeJob) { stopPoll(); return; }
+  if(!activeJob){ stopPoll(); return; }
   await loadJobDetail(activeJob.id, true);
 }
 async function loadJobDetail(id, isActivePoll){
@@ -700,14 +919,13 @@ async function loadJobDetail(id, isActivePoll){
     const job = r.job;
     const running = job.status === 'running';
     if(activeJob && activeJob.id === id && isActivePoll){ activeJob.status = job.status; activeJob.running = running; setJobButtons(); }
-    if(job.kind === 'translate'){
-      $('trLog').textContent = (job.log || '').trim() || '…';
-      $('trLog').scrollTop = $('trLog').scrollHeight;
-      if(!running && job.status.indexOf('done') === 0) loadJobFiles(id);
-    } else {
-      $('dreamLog').textContent = (job.log || '').trim() || '…';
-      $('dreamLog').scrollTop = $('dreamLog').scrollHeight;
-      if(!running && job.status.indexOf('done') === 0) loadReport();
+    const card = cardOf(job.kind);
+    const ids = CARD_IDS[card];
+    const logEl = $(ids.log);
+    if(logEl){ logEl.textContent = (job.log || '').trim() || '…'; logEl.scrollTop = logEl.scrollHeight; }
+    if(!running && job.status.indexOf('done') === 0){
+      if(card === 'tr' || card === 'nv') loadJobFiles(id, card);
+      if(card === 'dream') loadReport();
     }
     if(!isActivePoll) $('jobsLog').textContent = (job.log || '').trim() || '…';
     if(isActivePoll && !running){
@@ -760,23 +978,28 @@ async function loadJobs(){
 
 /* ---------- preview ---------- */
 function fileUrl(id, name, download){ return '/api/job/file?id=' + encodeURIComponent(id) + '&name=' + encodeURIComponent(name) + (download ? '&download=1' : ''); }
-async function loadJobFiles(id){
+function fileIcon(ext){
+  return ({pdf:'PDF', cbz:'CBZ', epub:'EPUB', md:'MD', markdown:'MD', txt:'TXT', json:'JSON', jpg:'JPG', jpeg:'JPG', png:'PNG', webp:'WEBP'})[ext] || (ext || 'FILE').toUpperCase();
+}
+async function loadJobFiles(id, card){
+  card = card || 'tr';
+  const ids = CARD_IDS[card];
   try{
     const r = await api('/api/job/files?id=' + encodeURIComponent(id));
-    const box = $('trResult');
+    const box = $(ids.result);
     if(!r.ok){ box.hidden = true; return; }
     const files = r.files || [], pages = r.pages || [];
     if(!files.length && !pages.length){ box.hidden = true; return; }
-    $('resOut').textContent = r.output || '';
-    const links = $('resFiles'); links.innerHTML = '';
+    previewJobs[card] = id;
+    $(ids.out).textContent = r.output || '';
+    const links = $(ids.files); links.innerHTML = '';
     files.forEach(f => {
       const a = el('a', 'file-link'); a.href = fileUrl(id, f.name, true); a.setAttribute('download', '');
-      const icon = f.ext === 'pdf' ? '📕' : f.ext === 'cbz' ? '🗜️' : '🧾';
-      a.append(el('span', '', icon), el('span', '', f.name), el('small', '', fmtBytes(f.size)));
+      a.append(el('span', 'fbadge', fileIcon(f.ext)), el('span', '', f.name), el('small', '', fmtBytes(f.size)));
       links.appendChild(a);
     });
-    const thumbs = $('resThumbs'); thumbs.innerHTML = '';
-    pages.forEach((p, i) => {
+    const thumbs = $(ids.thumbs); thumbs.innerHTML = '';
+    pages.forEach(p => {
       const a = el('a', 'thumb'); a.href = fileUrl(id, 'pages/' + p.name, false); a.target = '_blank'; a.rel = 'noopener'; a.title = p.name;
       const img = el('img'); img.loading = 'lazy'; img.alt = p.name; img.src = fileUrl(id, 'pages/' + p.name, false);
       a.appendChild(img); thumbs.appendChild(a);
@@ -819,8 +1042,9 @@ $('langBtn').addEventListener('click', () => { lang = lang === 'en' ? 'fa' : 'en
 $('refreshBtn').addEventListener('click', () => { loadStatus(); loadJobs(); loadIdeas(); loadReport(); });
 $('editSetBtn').addEventListener('click', () => { $('settingsCard').scrollIntoView({behavior:'smooth', block:'start'}); $('sBaseUrl').focus({preventScroll:true}); });
 $('runDocBtn').addEventListener('click', () => runDoctor(false));
-['sBaseUrl','sKey','sModel','sVision','sTemp','sMaxTok','sTimeout','sVisSide','sTarget','sTone','sReview','sAutoShorten','sRules','sQuality','sMaxWidth','sTeam','sChannel','sCreator','sEndTitle','sEndImage','sEndNote','sEndPage','sWorkspace','sAgent','sMaxTasks','sRunMin','sAiPicker'].forEach(id => {
-  const n = $(id); const ev = (n.type === 'checkbox' || n.tagName === 'SELECT') ? 'change' : 'input';
+['sBaseUrl','sKey','sModel','sVision','sTemp','sMaxTok','sTimeout','sVisSide','sTarget','sTone','sReview','sAutoShorten','sRules','sQuality','sMaxWidth','sTeam','sChannel','sCreator','sEndTitle','sEndImage','sEndNote','sEndPage','sOutFormats','sNovelFormats','sNovelFont','sNovelLh','sNovelCover','sNovelNums','sWorkspace','sAgent','sMaxTasks','sRunMin','sAiPicker'].forEach(id => {
+  const n = $(id); if(!n) return;
+  const ev = (n.type === 'checkbox' || n.tagName === 'SELECT') ? 'change' : 'input';
   n.addEventListener(ev, () => { settingsDirty = true; });
 });
 $('saveSetBtn').addEventListener('click', saveSettings);
@@ -833,12 +1057,19 @@ $('askBtn').addEventListener('click', askAi);
 $('askInput').addEventListener('keydown', e => { if((e.ctrlKey || e.metaKey) && e.key === 'Enter') askAi(); });
 $('trStart').addEventListener('click', () => startJob('translate'));
 $('trCancel').addEventListener('click', () => { if(activeJob) cancelJob(activeJob.id); });
+$('nvStart').addEventListener('click', () => startJob('novel'));
+$('nvCancel').addEventListener('click', () => { if(activeJob) cancelJob(activeJob.id); });
 $('dreamStart').addEventListener('click', () => startJob('dream'));
 $('dreamCancel').addEventListener('click', () => { if(activeJob) cancelJob(activeJob.id); });
 $('pinBtn').addEventListener('click', pinIdea);
 $('pinInput').addEventListener('keydown', e => { if(e.key === 'Enter') pinIdea(); });
 $('ideasBtn').addEventListener('click', loadIdeas);
 $('reportBtn').addEventListener('click', loadReport);
+$('openOutBtn').addEventListener('click', () => openOutput('tr'));
+$('nvOpenOutBtn').addEventListener('click', () => openOutput('nv'));
+$('obSetBtn').addEventListener('click', () => { $('settingsCard').scrollIntoView({behavior:'smooth', block:'start'}); $('sBaseUrl').focus({preventScroll:true}); });
+$('obDemoBtn').addEventListener('click', () => { document.querySelector('[aria-labelledby="h-translate"]').scrollIntoView({behavior:'smooth', block:'start'}); startJob('demo'); });
+document.querySelectorAll('[data-pick]').forEach(btn => btn.addEventListener('click', () => pickInto(btn.getAttribute('data-pick'), btn.getAttribute('data-mode'))));
 
 /* ---------- boot ---------- */
 applyLang();
@@ -847,6 +1078,7 @@ loadIdeas();
 loadReport();
 loadJobs();
 jobsTimer = setInterval(() => { if(!document.hidden) loadJobs(); }, 5000);
+
 </script>
 </body>
 </html>

@@ -447,6 +447,25 @@ fn blend_layer(img: &mut RgbaImage, layer: &RgbaImage, ox: i32, oy: i32) {
     }
 }
 
+/// Glass plate rendered on a transparent layer, rotated around its centre and blended in.
+fn draw_plate_rotated(img: &mut RgbaImage, r: Rect, pad: f32, deg: f32) {
+    let margin = pad.ceil() as i32 + 2;
+    let lw = (r.w.ceil() as i32 + margin * 2).max(8) as u32;
+    let lh = (r.h.ceil() as i32 + margin * 2).max(8) as u32;
+    let mut layer = RgbaImage::from_pixel(lw, lh, Rgba([0, 0, 0, 0]));
+    let lrect = Rect {
+        x: margin as f32,
+        y: margin as f32,
+        w: r.w,
+        h: r.h,
+    };
+    draw_plate(&mut layer, lrect, pad);
+    let rotated = rotate_layer(&layer, deg);
+    let ox = r.x.round() as i32 - margin;
+    let oy = r.y.round() as i32 - margin;
+    blend_layer(img, &rotated, ox, oy);
+}
+
 #[derive(Debug, Clone)]
 pub struct RenderStats {
     pub bubbles: usize,
@@ -481,12 +500,21 @@ pub fn render_page(
             || matches!(kind, "narration" | "sfx");
         let bg = dominant_color(&img, rect);
         let bg_light = luma(bg) > 128.0;
+        let rot = if b.rotation.is_finite() {
+            b.rotation.clamp(-45.0, 45.0)
+        } else {
+            0.0
+        };
         let (family, weight, line_factor, color, max_lines, shadow) = if plate {
             // remove original lettering under the translucent glass plate so nothing ghosts through
             if matches!(style, Style::Sfx | Style::Thought) {
                 clean_text_region(&mut img, rect);
             }
-            draw_plate(&mut img, rect, rect.w * 0.035 + 6.0);
+            if rot.abs() >= 2.0 {
+                draw_plate_rotated(&mut img, rect, rect.w * 0.035 + 6.0, rot);
+            } else {
+                draw_plate(&mut img, rect, rect.w * 0.035 + 6.0);
+            }
             match style {
                 Style::Sfx => (FAMILY_DISPLAY, 400, 1.25, [224u8, 179, 255, 255], 3, false),
                 Style::Ending => (FAMILY_NASTALIQ, 400, 2.0, [238u8, 244, 248, 255], 2, false),
@@ -580,11 +608,6 @@ pub fn render_page(
             })
         } else {
             None
-        };
-        let rot = if b.rotation.is_finite() {
-            b.rotation.clamp(-45.0, 45.0)
-        } else {
-            0.0
         };
         let (px, fits) = if rot.abs() >= 2.0 && rect.w >= 16.0 && rect.h >= 16.0 {
             // rotated/tilted bubble: render on a transparent layer, rotate, then alpha-blend

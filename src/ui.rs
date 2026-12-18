@@ -17,6 +17,7 @@ use crate::config::Config;
 use crate::doctor::collect_report;
 use crate::dream::{latest_report, mine_ideas};
 use crate::i18n::{tr, Lang};
+use crate::novel;
 use crate::pipeline;
 use crate::text::{FONT_LALEZAR, FONT_VAZIR_REGULAR};
 
@@ -182,6 +183,9 @@ fn content_type_for(name: &str) -> &'static str {
         Some("webp") => "image/webp",
         Some("pdf") => "application/pdf",
         Some("cbz") | Some("zip") => "application/vnd.comicbook+zip",
+        Some("epub") => "application/epub+zip",
+        Some("md") | Some("markdown") => "text/markdown; charset=utf-8",
+        Some("txt") => "text/plain; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
         Some("xml") => "application/xml; charset=utf-8",
         _ => "application/octet-stream",
@@ -283,9 +287,203 @@ fn apply_config_patch(cfg: &mut Config, v: &Value) -> Result<()> {
             cfg.dream.run_minutes = n.clamp(1, 720);
         }
     }
+    if let Some(o) = v.get("output") {
+        if let Some(f) = parse_formats_value(o.get("formats")) {
+            cfg.output.formats = f;
+        }
+    }
+    if let Some(n) = v.get("novel") {
+        if let Some(f) = parse_formats_value(n.get("formats")) {
+            cfg.novel.formats = f;
+        }
+        if let Some(x) = n.get("page_width").and_then(|x| x.as_u64()) {
+            cfg.novel.page_width = x.clamp(600, 3000) as u32;
+        }
+        if let Some(x) = n.get("page_height").and_then(|x| x.as_u64()) {
+            cfg.novel.page_height = x.clamp(800, 4000) as u32;
+        }
+        if let Some(x) = n.get("margin").and_then(|x| x.as_u64()) {
+            cfg.novel.margin = x.clamp(30, 400) as u32;
+        }
+        if let Some(x) = n.get("font_size").and_then(|x| x.as_f64()) {
+            cfg.novel.font_size = x.clamp(14.0, 96.0) as f32;
+        }
+        if let Some(x) = n.get("line_height").and_then(|x| x.as_f64()) {
+            cfg.novel.line_height = x.clamp(1.2, 3.0) as f32;
+        }
+        if let Some(x) = n.get("quality").and_then(|x| x.as_u64()) {
+            cfg.novel.quality = x.clamp(40, 100) as u8;
+        }
+        set_bool(&mut cfg.novel.cover, n, "cover");
+        set_bool(&mut cfg.novel.page_numbers, n, "page_numbers");
+        set_str(&mut cfg.novel.author, n, "author");
+    }
     if cfg.ai.base_url.trim().is_empty() || cfg.ai.model.trim().is_empty() {
         anyhow::bail!("base_url and model cannot be empty");
     }
+    Ok(())
+}
+
+/// Parse a formats value from JSON: either "pdf,cbz" or ["pdf","cbz"].
+fn parse_formats_value(v: Option<&Value>) -> Option<Vec<String>> {
+    let v = v?;
+    let list: Vec<String> = if let Some(s) = v.as_str() {
+        s.split([',', ' ', ';'])
+            .map(|x| x.trim().to_lowercase())
+            .filter(|x| !x.is_empty())
+            .collect()
+    } else {
+        let arr = v.as_array()?;
+        arr.iter()
+            .filter_map(|x| x.as_str())
+            .map(|x| x.trim().to_lowercase())
+            .filter(|x| !x.is_empty())
+            .collect()
+    };
+    if list.is_empty() {
+        None
+    } else {
+        Some(list)
+    }
+}
+
+fn command_exists(name: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| {
+            std::env::split_paths(&paths).any(|d| {
+                let p = d.join(name);
+                p.is_file()
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Show a native OS dialog (Windows PowerShell, macOS osascript, Linux zenity/kdialog) and return
+/// the picked path. `Ok(None)` means the user cancelled.
+fn pick_native_path(mode: &str) -> Result<Option<String>> {
+    let mode = if mode == "image" {
+        "image"
+    } else if mode == "file" {
+        "file"
+    } else {
+        "folder"
+    };
+    let output = if cfg!(target_os = "windows") {
+        let script = match mode {
+            "folder" => "Add-Type -AssemblyName System.Windows.Forms | Out-Null; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'KUMO - Select folder'; $d.ShowNewFolderButton = $true; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }".to_string(),
+            "image" => "Add-Type -AssemblyName System.Windows.Forms | Out-Null; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'KUMO - Select image'; $d.Filter = 'Images (*.jpg;*.jpeg;*.png;*.webp)|*.jpg;*.jpeg;*.png;*.webp|All files (*.*)|*.*'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }".to_string(),
+            _ => "Add-Type -AssemblyName System.Windows.Forms | Out-Null; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'KUMO - Select file'; $d.Filter = 'Supported files (*.cbz;*.zip;*.epub;*.txt;*.md;*.html;*.xhtml;*.jpg;*.jpeg;*.png;*.webp;*.toml)|*.cbz;*.zip;*.epub;*.txt;*.md;*.html;*.xhtml;*.jpg;*.jpeg;*.png;*.webp;*.toml|All files (*.*)|*.*'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }".to_string(),
+        };
+        let mut result: Option<std::process::Output> = None;
+        let mut last_err = None;
+        for prog in ["powershell", "pwsh"] {
+            match Command::new(prog)
+                .args(["-NoProfile", "-STA", "-Command", &script])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+            {
+                Ok(o) => {
+                    result = Some(o);
+                    break;
+                }
+                Err(e) => last_err = Some(format!("{prog}: {e}")),
+            }
+        }
+        match result {
+            Some(o) => o,
+            None => anyhow::bail!(
+                "could not launch PowerShell for the file dialog ({})",
+                last_err.unwrap_or_default()
+            ),
+        }
+    } else if cfg!(target_os = "macos") {
+        let script = match mode {
+            "folder" => {
+                "POSIX path of (choose folder with prompt \"KUMO - Select folder\")".to_string()
+            }
+            _ => "POSIX path of (choose file with prompt \"KUMO - Select file\")".to_string(),
+        };
+        Command::new("osascript")
+            .args(["-e", &script])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .context("running osascript")?
+    } else if command_exists("zenity") {
+        let mut cmd = Command::new("zenity");
+        cmd.arg("--file-selection").arg("--title=KUMO");
+        match mode {
+            "folder" => {
+                cmd.arg("--directory");
+            }
+            "image" => {
+                cmd.args([
+                    "--file-filter=Images (*.jpg;*.jpeg;*.png;*.webp) | *.jpg *.jpeg *.png *.webp",
+                ]);
+            }
+            _ => {
+                cmd.args(["--file-filter=Supported files | *.cbz *.zip *.epub *.txt *.md *.html *.xhtml *.jpg *.jpeg *.png *.webp *.toml", "--file-filter=All files | *"]);
+            }
+        }
+        cmd.stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .context("running zenity")?
+    } else if command_exists("kdialog") {
+        let mut cmd = Command::new("kdialog");
+        match mode {
+            "folder" => {
+                cmd.arg("--getexistingdirectory");
+            }
+            "image" => {
+                cmd.args([
+                    "--getopenfilename",
+                    "",
+                    "Images (*.jpg *.jpeg *.png *.webp)",
+                ]);
+            }
+            _ => {
+                cmd.args(["--getopenfilename", "", "Supported files (*.cbz *.zip *.epub *.txt *.md *.html *.xhtml *.jpg *.jpeg *.png *.webp *.toml)"]);
+            }
+        }
+        cmd.stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .context("running kdialog")?
+    } else {
+        anyhow::bail!(
+            "no native file dialog found (install zenity/kdialog, or type the path manually)"
+        );
+    };
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if text.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(text))
+    }
+}
+
+/// Reveal a folder in the OS file manager (Explorer / Finder / xdg-open).
+fn open_folder(path: &Path) -> Result<()> {
+    let mut cmd = if cfg!(target_os = "windows") {
+        let mut c = Command::new("explorer");
+        c.arg(path);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = Command::new("open");
+        c.arg(path);
+        c
+    } else {
+        let mut c = Command::new("xdg-open");
+        c.arg(path);
+        c
+    };
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("opening {}", path.display()))?;
     Ok(())
 }
 
@@ -363,6 +561,8 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
         let hist = pipeline::load_history();
         let pages: usize = hist.iter().map(|r| r.pages).sum();
         let bubbles: usize = hist.iter().map(|r| r.bubbles).sum();
+        let nh = novel::load_novel_history();
+        let novel_pages: usize = nh.iter().map(|r| r.pages).sum();
         respond_json(
             request,
             200,
@@ -373,7 +573,8 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
                 "has_key": !cfg.ai.api_key.trim().is_empty(),
                 "config_path": Config::resolve_path(state.cfg_path.as_deref()).display().to_string(),
                 "workspace": cfg.dream.workspace, "public_config": cfg.public_json(),
-                "history": { "runs": hist.len(), "pages": pages, "bubbles": bubbles }
+                "history": { "runs": hist.len(), "pages": pages, "bubbles": bubbles,
+                             "novel_runs": nh.len(), "novel_pages": novel_pages }
             }),
         );
         return;
@@ -440,12 +641,16 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
         let tm_hits: usize = hist.iter().map(|r| r.tm_hits).sum();
         let shortened: usize = hist.iter().map(|r| r.shortened).sum();
         let seconds: f64 = hist.iter().map(|r| r.duration_secs).sum();
+        let nh = novel::load_novel_history();
         respond_json(
             request,
             200,
             &json!({"ok": true, "runs": hist.len(), "pages": pages, "bubbles": bubbles,
                 "translated": translated, "tm_hits": tm_hits, "shortened": shortened,
-                "total_seconds": seconds, "history": hist}),
+                "total_seconds": seconds, "history": hist,
+                "novel": {"runs": nh.len(), "chapters": nh.iter().map(|r| r.chapters).sum::<usize>(),
+                    "paragraphs": nh.iter().map(|r| r.paragraphs).sum::<usize>(),
+                    "pages": nh.iter().map(|r| r.pages).sum::<usize>(), "history": nh}}),
         );
         return;
     }
@@ -621,7 +826,77 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
                 args.push("--glossary".into());
                 args.push(g.to_string());
             }
+            if let Some(f) = v
+                .get("formats")
+                .and_then(|s| s.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                args.push("--formats".into());
+                args.push(f.to_string());
+            }
             (format!("translate: {input}"), Some(out_path))
+        } else if kind == "novel" {
+            let input = v
+                .get("input")
+                .and_then(|s| s.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if input.is_empty() {
+                respond_json(
+                    request,
+                    400,
+                    &json!({"ok": false, "error": "input path is required"}),
+                );
+                return;
+            }
+            args.push("novel".into());
+            args.push(input.clone());
+            let out_str = v
+                .get("output")
+                .and_then(|s| s.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let out_path = match &out_str {
+                Some(o) => {
+                    args.push("--output".into());
+                    args.push(o.clone());
+                    PathBuf::from(o)
+                }
+                None => novel::default_novel_output(Path::new(&input)),
+            };
+            if v.get("mock").and_then(|b| b.as_bool()).unwrap_or(false) {
+                args.push("--mock".into());
+            }
+            if v.get("force").and_then(|b| b.as_bool()).unwrap_or(false) {
+                args.push("--force".into());
+            }
+            for (key, flag) in [
+                ("formats", "--formats"),
+                ("title", "--title"),
+                ("author", "--author"),
+                ("tone", "--tone"),
+                ("glossary", "--glossary"),
+                ("series", "--series"),
+            ] {
+                if let Some(val) = v
+                    .get(key)
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                {
+                    args.push(flag.into());
+                    args.push(val.to_string());
+                }
+            }
+            (format!("novel: {input}"), Some(out_path))
+        } else if kind == "demo" {
+            args.push("demo".into());
+            let out = Config::home_path("demo");
+            args.push("--output".into());
+            args.push(out.display().to_string());
+            ("demo".to_string(), Some(out))
         } else if kind == "dream" {
             args.push("dream".into());
             if v.get("dry_run").and_then(|b| b.as_bool()).unwrap_or(false) {
@@ -735,7 +1010,21 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
                     .and_then(|x| x.to_str())
                     .map(|s| s.to_lowercase())
                     .unwrap_or_default();
-                if matches!(ext.as_str(), "pdf" | "cbz" | "json") && !name.starts_with('.') {
+                if matches!(
+                    ext.as_str(),
+                    "pdf"
+                        | "cbz"
+                        | "json"
+                        | "epub"
+                        | "md"
+                        | "markdown"
+                        | "txt"
+                        | "jpg"
+                        | "jpeg"
+                        | "png"
+                        | "webp"
+                ) && !name.starts_with('.')
+                {
                     files.push(json!({"name": name, "size": safe_dir_size(&p), "ext": ext}));
                 }
             }
@@ -814,7 +1103,20 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
         let allowed = if sub == "pages" {
             matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp")
         } else {
-            matches!(ext.as_str(), "pdf" | "cbz" | "json")
+            matches!(
+                ext.as_str(),
+                "pdf"
+                    | "cbz"
+                    | "json"
+                    | "epub"
+                    | "md"
+                    | "markdown"
+                    | "txt"
+                    | "jpg"
+                    | "jpeg"
+                    | "png"
+                    | "webp"
+            )
         };
         if !allowed {
             respond_json(
@@ -871,7 +1173,77 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
         let _ = request.respond(resp);
         return;
     }
+    if method == "POST" && path == "/api/jobs/open" {
+        let body = read_body(&mut request);
+        let v: Value = serde_json::from_str(&body).unwrap_or_default();
+        let id = v.get("id").and_then(|s| s.as_str()).unwrap_or("");
+        let output = {
+            let map = state.jobs.lock().unwrap();
+            map.get(id).and_then(|j| j.output.clone())
+        };
+        match output {
+            Some(p) if p.is_dir() => match open_folder(&p) {
+                Ok(()) => respond_json(
+                    request,
+                    200,
+                    &json!({"ok": true, "path": p.display().to_string()}),
+                ),
+                Err(e) => respond_json(request, 200, &json!({"ok": false, "error": e.to_string()})),
+            },
+            Some(p) => respond_json(
+                request,
+                200,
+                &json!({"ok": false, "error": format!("output folder is not ready yet: {}", p.display())}),
+            ),
+            None => respond_json(
+                request,
+                200,
+                &json!({"ok": false, "error": "job not found or has no output folder"}),
+            ),
+        }
+        return;
+    }
+    if method == "POST" && path == "/api/pick" {
+        let body = read_body(&mut request);
+        let v: Value = serde_json::from_str(&body).unwrap_or_default();
+        let mode = v.get("mode").and_then(|s| s.as_str()).unwrap_or("file");
+        match pick_native_path(mode) {
+            Ok(Some(p)) => respond_json(request, 200, &json!({"ok": true, "path": p})),
+            Ok(None) => respond_json(request, 200, &json!({"ok": false, "cancelled": true})),
+            Err(e) => respond_json(request, 200, &json!({"ok": false, "error": e.to_string()})),
+        }
+        return;
+    }
     respond_json(request, 404, &json!({"ok": false, "error": "not found"}));
+}
+
+/// Open `url` in the default browser without blocking KUMO (best effort, all platforms).
+pub fn open_in_browser(url: &str) {
+    let spawned = if cfg!(target_os = "windows") {
+        Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    } else if cfg!(target_os = "macos") {
+        Command::new("open")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    } else {
+        Command::new("xdg-open")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    if let Err(e) = spawned {
+        eprintln!("[kumo] could not open a browser automatically ({e}); open {url} manually");
+    }
 }
 
 pub fn run_ui(
@@ -879,6 +1251,7 @@ pub fn run_ui(
     lang_override: Option<String>,
     port_override: Option<u16>,
     host: &str,
+    open_browser: bool,
 ) -> Result<()> {
     let cfg = Config::load(cfg_path.as_deref())?;
     let lang = lang_of(&cfg, lang_override.as_deref());
@@ -886,8 +1259,12 @@ pub fn run_ui(
     let addr = format!("{host}:{port}");
     let server =
         tiny_http::Server::http(addr.as_str()).map_err(|e| anyhow!("cannot bind {addr}: {e}"))?;
-    println!("☁️  {} http://{addr}/", tr(lang, "ui.starting"));
+    let url = format!("http://{addr}/");
+    println!("☁️  {} {url}", tr(lang, "ui.starting"));
     println!("   {}", tr(lang, "ui.stop"));
+    if open_browser {
+        open_in_browser(&url);
+    }
     let state = Arc::new(State {
         cfg_path,
         lang_override,

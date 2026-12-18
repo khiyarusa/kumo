@@ -25,7 +25,7 @@ use crate::text::{
     Rect, TextEngine, FAMILY_DISPLAY, FAMILY_NORMAL, FONT_VAZIR_BOLD, FONT_VAZIR_REGULAR,
 };
 use crate::tm::{self, TranslationMemory};
-use crate::translate::{mock_translate, parse_translation_array};
+use crate::translate::{localize_digits, mock_translate, parse_translation_array};
 use crate::util::{
     commit_tmp, html_escape, natural_cmp, temp_sibling, write_atomic, write_atomic_str,
 };
@@ -1241,57 +1241,88 @@ fn review_indices(
     Ok(items)
 }
 
-fn translate_title(
+/// Translate a batch of book/chapter titles in one AI call (with TM + mock support).
+fn translate_titles_batch(
     client: Option<&AiClient>,
-    title: &str,
+    titles: &[String],
     cfg: &Config,
     tm: &mut TranslationMemory,
     series: &str,
     mock: bool,
     log: &dyn Fn(&str),
-) -> String {
-    let t = title.trim();
-    if t.is_empty() {
-        return String::new();
+) -> Vec<String> {
+    let mut results: Vec<String> = titles.to_vec();
+    let mut missing: Vec<usize> = Vec::new();
+    for (i, t) in titles.iter().enumerate() {
+        let t = t.trim();
+        if t.is_empty() {
+            results[i] = String::new();
+            continue;
+        }
+        if mock {
+            results[i] = mock_translate(t, &cfg.target_language);
+            continue;
+        }
+        let hit = tm
+            .lookup(t, &cfg.target_language, "novel-title")
+            .or_else(|| tm.lookup_fuzzy(t, &cfg.target_language, "novel-title"));
+        if let Some(hit) = hit {
+            tm.note_hit(&hit, &cfg.target_language, "novel-title");
+            results[i] = hit.translation.clone();
+            continue;
+        }
+        missing.push(i);
     }
-    if mock {
-        return mock_translate(t, &cfg.target_language);
+    if missing.is_empty() || client.is_none() {
+        return results;
     }
-    if let Some(hit) = tm
-        .lookup(t, &cfg.target_language, "novel-title")
-        .or_else(|| tm.lookup_fuzzy(t, &cfg.target_language, "novel-title"))
-    {
-        tm.note_hit(&hit, &cfg.target_language, "novel-title");
-        return hit.translation;
-    }
-    let Some(client) = client else {
-        return t.to_string();
-    };
+    let client = client.unwrap();
     let target = cfg.target_language.trim();
     let system = format!(
-        "You are KUMO Novel. Translate this chapter/book title into concise, evocative {target}. Keep the chapter number and any glossary names exactly. Return ONLY a JSON array with one string, e.g. [\"...\"], no markdown."
+        "You are KUMO Novel. Translate each book/chapter title in the JSON array into concise, evocative {target}. Keep chapter numbers and any glossary names exactly; do not add quotes or commentary. Return ONLY a valid JSON array of strings with the same length and order as the input array."
     );
+    let input: Vec<String> = missing
+        .iter()
+        .map(|&i| titles[i].trim().to_string())
+        .collect();
     let msgs = vec![
         msg_system(&system),
-        msg_user(serde_json::to_string(&vec![t.to_string()]).unwrap_or_default()),
+        msg_user(serde_json::to_string(&input).unwrap_or_default()),
     ];
+    let fa_target = cfg.target_language.trim().to_lowercase().starts_with("fa");
     match client
-        .chat_with(&msgs, 0.3, 1024.min(cfg.ai.max_tokens))
-        .and_then(|c| parse_translation_array(&c, 1, &[0]))
+        .chat_with(&msgs, 0.3, 2048.min(cfg.ai.max_tokens))
+        .and_then(|c| parse_translation_array(&c, missing.len(), &missing))
     {
-        Ok(items) if !items.is_empty() && !items[0].1.trim().is_empty() => {
-            let tr = items[0].1.trim().to_string();
-            tm.insert(t, &tr, "novel-title", &cfg.target_language, series);
-            tr
+        Ok(items) => {
+            for (idx, text) in items {
+                if idx < titles.len() && !text.trim().is_empty() {
+                    let tr = if fa_target {
+                        localize_digits(text.trim())
+                    } else {
+                        text.trim().to_string()
+                    };
+                    results[idx] = tr.clone();
+                    tm.insert(
+                        titles[idx].trim(),
+                        &tr,
+                        "novel-title",
+                        &cfg.target_language,
+                        series,
+                    );
+                }
+            }
         }
-        Ok(_) => t.to_string(),
-        Err(e) => {
-            log(&format!(
-                "title translation skipped ({e}); keeping source title"
-            ));
-            t.to_string()
+        Err(e) => log(&format!(
+            "title translation skipped ({e}); keeping source title(s)"
+        )),
+    }
+    for (i, r) in results.iter_mut().enumerate() {
+        if r.trim().is_empty() {
+            *r = titles[i].clone();
         }
     }
+    results
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1328,22 +1359,62 @@ fn translate_doc(
     let mut translated_chapters: Vec<Pairs> = Vec::new();
     let mut ai_count = 0usize;
     let mut tm_hits = 0usize;
-    let doc_title_tr = translate_title(client_opt.as_ref(), &doc.title, cfg, tm, series, mock, log);
+    // load caches once for all chapters so titles + paragraphs can be planned in one pass
+    let cached_chapters: Vec<Option<CachedChapter>> = (0..doc.chapters.len())
+        .map(|ci| {
+            let cp = cache_path(cache_dir, ci);
+            if !force && cp.is_file() {
+                std::fs::read_to_string(&cp)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<CachedChapter>(&t).ok())
+                    .filter(|c| c.title_source == doc.title)
+            } else {
+                None
+            }
+        })
+        .collect();
+    // gather every title that needs translation and translate them in ONE AI request
+    let mut title_reqs: Vec<String> = vec![doc.title.clone()];
+    for (ci, chapter) in doc.chapters.iter().enumerate() {
+        let cached_ok = cached_chapters[ci]
+            .as_ref()
+            .map(|c| !c.title_translated.trim().is_empty())
+            .unwrap_or(false);
+        if !cached_ok && !chapter.title.trim().is_empty() {
+            title_reqs.push(chapter.title.clone());
+        }
+    }
+    let mut uniq_titles: Vec<String> = Vec::new();
+    for t in &title_reqs {
+        if !uniq_titles.iter().any(|x| x == t) {
+            uniq_titles.push(t.clone());
+        }
+    }
+    let translated_titles = translate_titles_batch(
+        client_opt.as_ref(),
+        &uniq_titles,
+        cfg,
+        tm,
+        series,
+        mock,
+        log,
+    );
+    let title_tr = |t: &str| -> String {
+        uniq_titles
+            .iter()
+            .position(|x| x == t)
+            .map(|i| translated_titles[i].clone())
+            .unwrap_or_else(|| t.to_string())
+    };
+    let doc_title_tr = title_tr(&doc.title);
     let title_final = if doc_title_tr.trim().is_empty() {
         doc.title.clone()
     } else {
-        doc_title_tr.clone()
+        doc_title_tr
     };
     for (ci, chapter) in doc.chapters.iter().enumerate() {
         let cp = cache_path(cache_dir, ci);
-        let cached: Option<CachedChapter> = if !force && cp.is_file() {
-            std::fs::read_to_string(&cp)
-                .ok()
-                .and_then(|t| serde_json::from_str::<CachedChapter>(&t).ok())
-                .filter(|c| c.title_source == doc.title)
-        } else {
-            None
-        };
+        let cached: Option<CachedChapter> = cached_chapters[ci].clone();
         let mut known: HashMap<String, String> = HashMap::new();
         if let Some(c) = &cached {
             for (s, t) in &c.paragraphs {
@@ -1352,30 +1423,15 @@ fn translate_doc(
                 }
             }
         }
-        let chapter_title_tr = if let Some(c) = &cached {
-            if c.title_translated.trim().is_empty() {
-                translate_title(
-                    client_opt.as_ref(),
-                    &chapter.title,
-                    cfg,
-                    tm,
-                    series,
-                    mock,
-                    log,
-                )
-            } else {
-                c.title_translated.clone()
+        let chapter_title_tr = match &cached {
+            Some(c) if !c.title_translated.trim().is_empty() => c.title_translated.clone(),
+            _ => {
+                if chapter.title.trim().is_empty() {
+                    String::new()
+                } else {
+                    title_tr(&chapter.title)
+                }
             }
-        } else {
-            translate_title(
-                client_opt.as_ref(),
-                &chapter.title,
-                cfg,
-                tm,
-                series,
-                mock,
-                log,
-            )
         };
         let sources: Vec<String> = chapter.paragraphs.clone();
         let mut translations: Vec<String> = vec![String::new(); sources.len()];
@@ -1449,10 +1505,16 @@ fn translate_doc(
                         Err(e) => log(&format!("novel review skipped for a batch: {e}")),
                     }
                 }
+                let fa_target = cfg.target_language.trim().to_lowercase().starts_with("fa");
                 for (idx, text) in items {
                     if idx >= translations.len() || text.trim().is_empty() {
                         continue;
                     }
+                    let text = if fa_target {
+                        localize_digits(&text)
+                    } else {
+                        text
+                    };
                     translations[idx] = text.clone();
                     let s_short: String = sources[idx].chars().take(160).collect();
                     let t_short: String = text.chars().take(260).collect();
@@ -1750,11 +1812,7 @@ pub fn render_novel_pages(
     let new_page =
         || -> image::RgbaImage { image::RgbaImage::from_pixel(w, h, image::Rgba(paper)) };
     let draw_footer =
-        |img: &mut image::RgbaImage, te: &mut TextEngine, page_no: usize, running: &str| {
-            if !cfg.novel.page_numbers && running.is_empty() {
-                return;
-            }
-            let fy = h as f32 - margin * 0.62;
+        |img: &mut image::RgbaImage, te: &mut TextEngine, page_no: usize, header: &str| {
             if cfg.novel.page_numbers {
                 let n = page_no + 1;
                 let label = if rtl {
@@ -1762,6 +1820,7 @@ pub fn render_novel_pages(
                 } else {
                     n.to_string()
                 };
+                let fy = h as f32 - margin * 0.62;
                 te.draw_fixed(
                     img,
                     &label,
@@ -1775,15 +1834,15 @@ pub fn render_novel_pages(
                     1.4,
                 );
             }
-            if !running.is_empty() {
-                let maxw = col_w.min(520.0);
-                let x = if rtl { col_x } else { col_x + col_w - maxw };
+            if !header.is_empty() {
+                // small running chapter title in the top margin (never overlaps the page number)
+                let hy = (margin * 0.30).max(14.0);
                 te.draw_prose_at(
                     img,
-                    running,
-                    x,
-                    fy - 14.0,
-                    maxw,
+                    header,
+                    col_x,
+                    hy,
+                    col_w,
                     FAMILY_NORMAL,
                     400,
                     muted,
@@ -1797,6 +1856,7 @@ pub fn render_novel_pages(
     for (ci, ch) in doc.chapters.iter().enumerate() {
         let mut img = new_page();
         page_no = pages.len();
+        let chapter_first_page = page_no;
         let mut y = top + 12.0;
         let mut page_has_content = false;
         let running = if ch.title_translated.trim().is_empty() {
@@ -1804,25 +1864,34 @@ pub fn render_novel_pages(
         } else {
             ch.title_translated.clone()
         };
-        // chapter label + title
-        let label = if rtl {
-            format!("فصل {}", to_persian_digits(ci + 1))
-        } else {
-            format!("Chapter {}", ci + 1)
-        };
-        y += te.draw_fixed(
-            &mut img,
-            &label,
-            w as f32 / 2.0,
-            y,
-            col_w,
-            FAMILY_DISPLAY,
-            400,
-            accent,
-            32.0,
-            1.4,
-        );
-        y += 12.0;
+        // small chapter label (skipped when the title already starts with "Chapter"/"فصل")
+        let tl = ch.title_translated.trim().to_lowercase();
+        let title_has_label = tl.starts_with("فصل")
+            || tl.starts_with("chapter")
+            || tl.starts_with("part")
+            || tl.starts_with("بخش")
+            || tl.starts_with("prologue")
+            || tl.starts_with("epilogue");
+        if !title_has_label || ch.title_translated.trim().is_empty() {
+            let label = if rtl {
+                format!("فصل {}", to_persian_digits(ci + 1))
+            } else {
+                format!("Chapter {}", ci + 1)
+            };
+            y += te.draw_fixed(
+                &mut img,
+                &label,
+                w as f32 / 2.0,
+                y,
+                col_w,
+                FAMILY_DISPLAY,
+                400,
+                accent,
+                32.0,
+                1.4,
+            );
+            y += 12.0;
+        }
         let title_text = &ch.title_translated;
         if !title_text.trim().is_empty() {
             let title_size = 52.0f32.min(col_w / 9.0).max(30.0);
@@ -1861,7 +1930,12 @@ pub fn render_novel_pages(
                            te: &mut TextEngine,
                            page_no: &mut usize,
                            running: &str| {
-            draw_footer(img, te, *page_no, running);
+            let header = if *page_no > chapter_first_page {
+                running
+            } else {
+                ""
+            };
+            draw_footer(img, te, *page_no, header);
             pages.push(std::mem::replace(img, new_page()));
             *page_no = pages.len();
         };
@@ -1915,7 +1989,16 @@ pub fn render_novel_pages(
                 page_has_content = true;
             }
         }
-        draw_footer(&mut img, te, page_no, &running);
+        draw_footer(
+            &mut img,
+            te,
+            page_no,
+            if page_no > chapter_first_page {
+                &running
+            } else {
+                ""
+            },
+        );
         pages.push(img);
     }
     log(&format!("typeset {} novel page(s)", pages.len()));

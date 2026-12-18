@@ -1,6 +1,6 @@
 [package]
 name = "kumo"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "KUMO — a bilingual AI-powered manga & manhwa translation studio"
 license = "MIT"
