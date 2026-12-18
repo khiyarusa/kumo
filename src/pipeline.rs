@@ -1,5 +1,6 @@
-//! End-to-end chapter pipeline: load pages → annotations → translation → styled render → PDF/CBZ.
-//! Also provides series batch translation and source-text collection for glossary building.
+//! End-to-end chapter pipeline: load pages → annotations → translation → styled render → outputs.
+//! Supports PDF / CBZ / per-page JPG / merged long-strip images, series batches and glossary text
+//! collection. All logs go through an injectable sink so the MCP server and `--json` stay clean.
 
 use anyhow::{bail, Context, Result};
 use chrono::Local;
@@ -20,7 +21,10 @@ use crate::render::{make_end_page, render_page};
 use crate::text::TextEngine;
 use crate::tm::{self, TranslationMemory};
 use crate::translate::{mock_translate, shorten_bubbles, translate_bubbles};
-use crate::util::{write_atomic, write_atomic_str};
+use crate::util::{is_junk_file, natural_cmp, natural_sort_paths, write_atomic, write_atomic_str};
+
+/// Maximum height of one long-strip image part (keeps memory bounded and below JPEG limits).
+const LONG_STRIP_MAX_H: u32 = 40_000;
 
 pub struct TranslateOptions {
     pub input: PathBuf,
@@ -33,6 +37,10 @@ pub struct TranslateOptions {
     pub glossary: Option<PathBuf>,
     /// Series name for report/TM provenance (auto-derived when empty).
     pub series: Option<String>,
+    /// Output formats (pdf, cbz, pages, long); defaults to `[output].formats`.
+    pub formats: Option<Vec<String>>,
+    /// Print the final JSON report on stdout instead of human logs (logs go to stderr).
+    pub json: bool,
 }
 
 /// Per-chapter stats saved as `kumo-report.json` and appended to `~/.kumo/history.jsonl`.
@@ -52,6 +60,54 @@ pub struct RunRecord {
     pub glossary: String,
     pub pdf: String,
     pub cbz: String,
+    #[serde(default)]
+    pub formats: Vec<String>,
+    #[serde(default)]
+    pub long_images: Vec<String>,
+    #[serde(default)]
+    pub annotate_secs: f64,
+    #[serde(default)]
+    pub translate_secs: f64,
+    #[serde(default)]
+    pub render_secs: f64,
+    #[serde(default)]
+    pub package_secs: f64,
+}
+
+/// Normalise user/config format lists. Accepts commas/spaces and common aliases.
+pub fn normalize_formats(input: &[String]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    let push = |f: &str, out: &mut Vec<String>| {
+        if !out.iter().any(|x| x == f) {
+            out.push(f.to_string());
+        }
+    };
+    for raw in input {
+        for part in raw.split([',', ';', ' ']) {
+            let p = part.trim().to_lowercase();
+            if p.is_empty() {
+                continue;
+            }
+            match p.as_str() {
+                "pdf" => push("pdf", &mut out),
+                "cbz" | "zip" => push("cbz", &mut out),
+                "pages" | "jpg" | "jpeg" | "images" | "img" | "png" => push("pages", &mut out),
+                "long" | "strip" | "longstrip" | "long-strip" | "webtoon" => push("long", &mut out),
+                "all" => {
+                    for f in ["pdf", "cbz", "pages", "long"] {
+                        push(f, &mut out);
+                    }
+                }
+                other => {
+                    bail!("unknown output format '{other}' (supported: pdf, cbz, pages, long, all)")
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        bail!("no output formats selected (supported: pdf, cbz, pages, long, all)");
+    }
+    Ok(out)
 }
 
 fn collect_pages(input: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<Vec<PathBuf>> {
@@ -59,13 +115,9 @@ fn collect_pages(input: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<Vec<Pa
         let mut files: Vec<PathBuf> = std::fs::read_dir(input)
             .with_context(|| format!("reading {}", input.display()))?
             .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.is_file() && is_image_path(p))
+            .filter(|p| p.is_file() && is_image_path(p) && !is_junk_file(p))
             .collect();
-        files.sort_by_key(|p| {
-            p.file_name()
-                .map(|n| n.to_string_lossy().to_lowercase())
-                .unwrap_or_default()
-        });
+        natural_sort_paths(&mut files);
         return Ok(files);
     }
     let ext = input
@@ -76,33 +128,45 @@ fn collect_pages(input: &Path, work: &Path, log: &dyn Fn(&str)) -> Result<Vec<Pa
     if ext == "cbz" || ext == "zip" {
         let src_dir = work.join("_source");
         ensure_dir(&src_dir)?;
+        // clear stale extraction so replaced archives don't mix pages
+        if let Ok(rd) = std::fs::read_dir(&src_dir) {
+            for e in rd.flatten() {
+                if e.path().is_file() {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
         let file =
             std::fs::File::open(input).with_context(|| format!("opening {}", input.display()))?;
         let mut archive = zip::ZipArchive::new(file).context("reading CBZ/ZIP archive")?;
-        let mut files = Vec::new();
+        let mut entries: Vec<(String, usize)> = Vec::new();
         for i in 0..archive.len() {
-            let mut entry = archive.by_index(i)?;
+            let entry = archive.by_index(i)?;
             if entry.is_dir() {
                 continue;
             }
             let name = entry.name().to_string();
-            if !is_image_path(Path::new(&name)) {
+            let np = Path::new(&name);
+            if !is_image_path(np) || is_junk_file(np) {
                 continue;
             }
+            entries.push((name, i));
+        }
+        // natural order of archive paths (page2 before page10)
+        entries.sort_by(|a, b| natural_cmp(&a.0, &b.0));
+        let mut files = Vec::new();
+        for (seq, (name, i)) in entries.into_iter().enumerate() {
+            let mut entry = archive.by_index(i)?;
             let safe_name = Path::new(&name)
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| format!("page_{i:03}.png"));
-            let out = src_dir.join(format!("{i:04}_{safe_name}"));
+            // zero-padded natural-order index keeps later natural sorts correct
+            let out = src_dir.join(format!("{seq:05}_{safe_name}"));
             let mut f = std::fs::File::create(&out)?;
             std::io::copy(&mut entry, &mut f)?;
             files.push(out);
         }
-        files.sort_by_key(|p| {
-            p.file_name()
-                .map(|n| n.to_string_lossy().to_lowercase())
-                .unwrap_or_default()
-        });
         log(&format!("extracted {} pages from archive", files.len()));
         return Ok(files);
     }
@@ -184,7 +248,7 @@ pub fn load_history() -> Vec<RunRecord> {
 }
 
 /// Remove stale KUMO-managed rendered page JPGs before writing a fresh set.
-fn clear_old_pages(pages_dir: &Path) {
+pub(crate) fn clear_old_pages(pages_dir: &Path) {
     let Ok(rd) = std::fs::read_dir(pages_dir) else {
         return;
     };
@@ -192,7 +256,9 @@ fn clear_old_pages(pages_dir: &Path) {
         let p = e.path();
         if p.is_file()
             && matches!(
-                p.extension().and_then(|x| x.to_str()).map(|s| s.to_lowercase()),
+                p.extension()
+                    .and_then(|x| x.to_str())
+                    .map(|s| s.to_lowercase()),
                 Some(ref s) if s == "jpg" || s == "jpeg"
             )
         {
@@ -201,10 +267,110 @@ fn clear_old_pages(pages_dir: &Path) {
     }
 }
 
-/// Run the full translation pipeline.
-pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result<()> {
+fn encode_rgb_jpeg(rgb: &image::RgbImage, quality: u8) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut enc =
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(40, 100));
+    enc.encode(
+        rgb.as_raw(),
+        rgb.width(),
+        rgb.height(),
+        image::ExtendedColorType::Rgb8,
+    )
+    .context("encoding long-strip JPEG")?;
+    Ok(out)
+}
+
+/// Merge rendered chapter pages vertically into tall webtoon strip image(s).
+/// Pages of different widths are scaled to the widest page; strips taller than
+/// `LONG_STRIP_MAX_H` are split into `-long-01.jpg`, `-long-02.jpg`, ... parts.
+pub fn export_long_strip(
+    pages: &[(String, JpegPage)],
+    out_dir: &Path,
+    base: &str,
+    quality: u8,
+) -> Result<Vec<PathBuf>> {
+    if pages.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut decoded: Vec<image::RgbImage> = Vec::with_capacity(pages.len());
+    let mut target_w = 0u32;
+    for (_, p) in pages {
+        let im = image::load_from_memory(&p.jpeg)
+            .context("decoding rendered page for long strip")?
+            .to_rgb8();
+        target_w = target_w.max(im.width());
+        decoded.push(im);
+    }
+    let target_w = target_w.clamp(1, 4096);
+    let row_bytes = target_w as usize * 3;
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    let mut cur_buf: Vec<u8> = Vec::new();
+    let mut cur_h = 0u32;
+    let flush = |buf: &mut Vec<u8>, h: &mut u32, parts: &mut Vec<Vec<u8>>| -> Result<()> {
+        if *h == 0 {
+            return Ok(());
+        }
+        let img = image::RgbImage::from_raw(target_w, *h, std::mem::take(buf))
+            .ok_or_else(|| anyhow::anyhow!("long strip buffer size mismatch"))?;
+        parts.push(encode_rgb_jpeg(&img, quality)?);
+        *h = 0;
+        Ok(())
+    };
+    for im in &decoded {
+        let resized;
+        let im_ref: &image::RgbImage = if im.width() != target_w {
+            let nh =
+                ((im.height() as f32 * target_w as f32 / im.width() as f32).round() as u32).max(1);
+            resized =
+                image::imageops::resize(im, target_w, nh, image::imageops::FilterType::CatmullRom);
+            &resized
+        } else {
+            im
+        };
+        let mut row_start = 0u32;
+        while row_start < im_ref.height() {
+            let space = LONG_STRIP_MAX_H.saturating_sub(cur_h);
+            if space == 0 {
+                flush(&mut cur_buf, &mut cur_h, &mut parts)?;
+                continue;
+            }
+            let take = (im_ref.height() - row_start).min(space);
+            let start = row_start as usize * row_bytes;
+            let end = (row_start + take) as usize * row_bytes;
+            cur_buf.extend_from_slice(&im_ref.as_raw()[start..end]);
+            cur_h += take;
+            row_start += take;
+            if cur_h >= LONG_STRIP_MAX_H {
+                flush(&mut cur_buf, &mut cur_h, &mut parts)?;
+            }
+        }
+    }
+    flush(&mut cur_buf, &mut cur_h, &mut parts)?;
+    let multi = parts.len() > 1;
+    let mut paths = Vec::new();
+    for (i, bytes) in parts.iter().enumerate() {
+        let name = if multi {
+            format!("{base}-fa-long-{:02}.jpg", i + 1)
+        } else {
+            format!("{base}-fa-long.jpg")
+        };
+        let p = out_dir.join(&name);
+        write_atomic(&p, bytes)?;
+        paths.push(p);
+    }
+    Ok(paths)
+}
+
+/// Core translation pipeline with an injectable log sink. Returns the run record (or `None` for
+/// `--annotations-only`).
+pub fn run_translate_with_log(
+    cfg: &Config,
+    opts: TranslateOptions,
+    lang: Lang,
+    log: &dyn Fn(&str),
+) -> Result<Option<RunRecord>> {
     let started = Instant::now();
-    let log = |m: &str| println!("[kumo] {m}");
     let input = opts.input.clone();
     if !input.exists() {
         bail!(
@@ -213,21 +379,27 @@ pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result
             input.display()
         );
     }
+    let formats = normalize_formats(opts.formats.as_deref().unwrap_or(&cfg.output.formats))?;
+    let write_pages = formats.iter().any(|f| f == "pages");
     let out_dir = opts
         .output
         .clone()
         .unwrap_or_else(|| default_output(&input));
     ensure_dir(&out_dir)?;
     let work = out_dir.clone();
-    let pages = collect_pages(&input, &work, &log)?;
+    let pages = collect_pages(&input, &work, log)?;
     if pages.is_empty() {
-        bail!("{}", tr(lang, "translate.no_pages"));
+        bail!(
+            "{} (supported pages: jpg, jpeg, png, webp — hidden/._ files and __MACOSX are ignored)",
+            tr(lang, "translate.no_pages")
+        );
     }
     log(&format!(
-        "{}: {} {}",
+        "{}: {} {} — formats: {}",
         tr(lang, "translate.title"),
         pages.len(),
-        tr(lang, "pipeline.pages")
+        tr(lang, "pipeline.pages"),
+        formats.join(", ")
     ));
     if opts.mock {
         log(tr(lang, "translate.mock"));
@@ -284,9 +456,11 @@ pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result
     let cache_dir = work.join("_cache").join("annotations");
     ensure_dir(&cache_dir)?;
     let pages_dir = work.join("pages");
-    ensure_dir(&pages_dir)?;
+    if write_pages {
+        ensure_dir(&pages_dir)?;
+    }
 
-    let mut jpeg_pages: Vec<(String, JpegPage)> = Vec::new();
+    let mut chapter_pages: Vec<(String, JpegPage)> = Vec::new();
     let mut pages_cleared = false;
     let mut total_bubbles = 0usize;
     let mut total_translated = 0usize;
@@ -294,6 +468,10 @@ pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result
     let mut total_shortened = 0usize;
     let mut min_font_overall = 999.0f32;
     let mut history: Vec<(String, String)> = Vec::new();
+    let mut annotate_secs = 0.0f64;
+    let mut translate_secs = 0.0f64;
+    let mut render_secs = 0.0f64;
+    let mut package_secs = 0.0f64;
 
     for (pi, page_path) in pages.iter().enumerate() {
         let stem = page_path
@@ -326,7 +504,10 @@ pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result
                 stem,
                 tr(lang, "translate.annotating")
             ));
-            match annotate_page_vision(&image_path, &cfg, &log) {
+            let t0 = Instant::now();
+            let ann = annotate_page_vision(&image_path, &cfg, log);
+            annotate_secs += t0.elapsed().as_secs_f64();
+            match ann {
                 Ok(b) => bubbles = b,
                 Err(e) if e.to_string().contains("VISION_MODEL_MISSING") => {
                     bail!("{}", tr(lang, "pipeline.vision_no_model"))
@@ -343,15 +524,17 @@ pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result
             continue;
         }
         total_bubbles += bubbles.iter().filter(|b| !b.skip).count();
+        let t0 = Instant::now();
         let (n_tr, tm_hits) = translate_bubbles(
             &mut bubbles,
             &cfg,
             opts.mock,
-            &log,
+            log,
             &mut history,
             if opts.mock { None } else { Some(&mut tm) },
             &series,
         )?;
+        translate_secs += t0.elapsed().as_secs_f64();
         total_tm_hits += tm_hits;
         total_translated += n_tr;
         let ai_new = n_tr.saturating_sub(tm_hits);
@@ -364,9 +547,6 @@ pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result
         }
         write_json(&cache_path, &annotations_to_json(&bubbles))?;
 
-        let original = image::open(&image_path)
-            .with_context(|| format!("opening {}", image_path.display()))?
-            .to_rgba8();
         log(&format!(
             "{} {} / {} — {}",
             tr(lang, "translate.rendering"),
@@ -374,44 +554,70 @@ pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result
             pages.len(),
             stem
         ));
-        let (mut rendered, mut stats) = render_page(original.clone(), &bubbles, &mut te, &cfg)?;
-        // Auto-shorten lines that overflow even at minimum font size, then re-render once from the
-        // untouched original so cleaning/plates are never applied twice.
-        if !stats.overflow.is_empty() && !opts.mock && cfg.style.auto_shorten {
+        // Memory-friendly: never clone the RGBA page up-front. If an auto-shorten retry is
+        // needed we reload the original from disk instead of keeping a second full-size image.
+        let t0 = Instant::now();
+        let mut stats;
+        let mut rendered;
+        {
+            let original = image::open(&image_path)
+                .with_context(|| format!("opening {}", image_path.display()))?
+                .to_rgba8();
+            let (img, st) = render_page(original, &bubbles, &mut te, &cfg)?;
+            rendered = img;
+            stats = st;
+        }
+        let mut shorten_round = 0u32;
+        while !stats.overflow.is_empty()
+            && !opts.mock
+            && cfg.style.auto_shorten
+            && shorten_round < 2
+        {
+            shorten_round += 1;
             log(&format!(
-                "{} bubble(s) overflow on page {} — asking AI for shorter phrasing",
+                "{} bubble(s) overflow on page {} — asking AI for shorter phrasing (pass {})",
                 stats.overflow.len(),
-                pi + 1
+                pi + 1,
+                shorten_round
             ));
-            match shorten_bubbles(&mut bubbles, &stats.overflow, &cfg, &log) {
+            match shorten_bubbles(&mut bubbles, &stats.overflow, &cfg, log) {
                 Ok(n) if n > 0 => {
                     total_shortened += n;
                     write_json(&cache_path, &annotations_to_json(&bubbles))?;
-                    let retry = render_page(original.clone(), &bubbles, &mut te, &cfg)?;
-                    rendered = retry.0;
-                    stats = retry.1;
-                    if !stats.overflow.is_empty() {
-                        log(&format!(
-                            "note: {} bubble(s) still tight after shortening",
-                            stats.overflow.len()
-                        ));
-                    }
+                    let original = image::open(&image_path)
+                        .with_context(|| format!("re-opening {}", image_path.display()))?
+                        .to_rgba8();
+                    let refit = render_page(original, &bubbles, &mut te, &cfg)?;
+                    rendered = refit.0;
+                    stats = refit.1;
                 }
-                Ok(_) => {}
-                Err(e) => log(&format!("auto-shorten skipped: {e}")),
+                Ok(_) => break,
+                Err(e) => {
+                    log(&format!("auto-shorten skipped: {e}"));
+                    break;
+                }
             }
+        }
+        render_secs += t0.elapsed().as_secs_f64();
+        if !stats.overflow.is_empty() && shorten_round > 0 {
+            log(&format!(
+                "note: {} bubble(s) still tight after shortening",
+                stats.overflow.len()
+            ));
         }
         if stats.bubbles > 0 {
             min_font_overall = min_font_overall.min(stats.min_font);
         }
-        if !pages_cleared {
+        if write_pages && !pages_cleared {
             clear_old_pages(&pages_dir);
             pages_cleared = true;
         }
         let jp = encode_jpeg(&rendered, cfg.render.quality)?;
         let fname = format!("{:03}_{}.jpg", pi + 1, stem);
-        write_atomic(&pages_dir.join(&fname), &jp.jpeg)?;
-        jpeg_pages.push((fname, jp));
+        if write_pages {
+            write_atomic(&pages_dir.join(&fname), &jp.jpeg)?;
+        }
+        chapter_pages.push((fname, jp));
         tm::save_best_effort(&mut tm);
     }
     if opts.annotations_only {
@@ -420,46 +626,72 @@ pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result
             tr(lang, "translate.finished"),
             cache_dir.display()
         ));
-        return Ok(());
+        return Ok(None);
     }
 
+    let t_pkg = Instant::now();
+    let mut end_page: Option<(String, JpegPage)> = None;
     if cfg.render.end_page && !opts.no_end_page {
         let end = make_end_page(&cfg, &mut te);
         let jp = encode_jpeg(&end, cfg.render.quality)?;
         let fname = "zzz_kumo_end.jpg".to_string();
-        write_atomic(&pages_dir.join(&fname), &jp.jpeg)?;
-        jpeg_pages.push((fname, jp));
+        if write_pages {
+            write_atomic(&pages_dir.join(&fname), &jp.jpeg)?;
+        }
+        end_page = Some((fname, jp));
     }
 
+    log(&format!(
+        "{} ({})…",
+        tr(lang, "translate.packaging"),
+        formats.join(", ")
+    ));
     let pdf_path = work.join(format!("{base}-fa.pdf"));
     let cbz_path = work.join(format!("{base}-fa.cbz"));
-    log(&format!(
-        "{} ({} {})…",
-        tr(lang, "translate.packaging"),
-        pages.len(),
-        tr(lang, "pipeline.pages")
-    ));
-    let pdf_refs: Vec<&JpegPage> = jpeg_pages.iter().map(|(_, p)| p).collect();
-    write_pdf_refs(
-        &pdf_path,
-        &pdf_refs,
-        &format!("{base} — KUMO"),
-        cfg.render.max_width as f32,
-    )?;
-    let number = extract_trailing_number(&base);
-    let info = ComicInfo {
-        title: base.clone(),
-        series: series.clone(),
-        number,
-        language: cfg.target_language.clone(),
-        writer: Some(cfg.branding.team_name.clone()),
-        page_count: jpeg_pages.len(),
-    };
-    let cbz_files: Vec<(String, Vec<u8>)> = jpeg_pages
-        .iter()
-        .map(|(n, p)| (n.clone(), p.jpeg.clone()))
-        .collect();
-    write_cbz_with_info(&cbz_path, &cbz_files, Some(&info))?;
+    let mut pdf_done = String::new();
+    let mut cbz_done = String::new();
+    let mut long_images: Vec<String> = Vec::new();
+    let total_out_pages = chapter_pages.len() + usize::from(end_page.is_some());
+
+    if formats.iter().any(|f| f == "pdf") {
+        let mut refs: Vec<&JpegPage> = chapter_pages.iter().map(|(_, p)| p).collect();
+        if let Some((_, p)) = &end_page {
+            refs.push(p);
+        }
+        write_pdf_refs(
+            &pdf_path,
+            &refs,
+            &format!("{base} — KUMO"),
+            cfg.render.max_width as f32,
+        )?;
+        pdf_done = pdf_path.display().to_string();
+    }
+    if formats.iter().any(|f| f == "cbz") {
+        let mut cbz_files: Vec<(String, Vec<u8>)> = chapter_pages
+            .iter()
+            .map(|(n, p)| (n.clone(), p.jpeg.clone()))
+            .collect();
+        if let Some((n, p)) = &end_page {
+            cbz_files.push((n.clone(), p.jpeg.clone()));
+        }
+        let info = ComicInfo {
+            title: base.clone(),
+            series: series.clone(),
+            number: extract_trailing_number(&base),
+            language: cfg.target_language.clone(),
+            writer: Some(cfg.branding.team_name.clone()),
+            page_count: total_out_pages,
+        };
+        write_cbz_with_info(&cbz_path, &cbz_files, Some(&info))?;
+        cbz_done = cbz_path.display().to_string();
+    }
+    if formats.iter().any(|f| f == "long") {
+        // long-strip export intentionally excludes the credits/end page
+        let longs = export_long_strip(&chapter_pages, &work, &base, cfg.render.quality)?;
+        long_images = longs.iter().map(|p| p.display().to_string()).collect();
+    }
+    package_secs += t_pkg.elapsed().as_secs_f64();
+
     tm::save_best_effort(&mut tm);
     let elapsed = started.elapsed().as_secs_f64();
     let record = RunRecord {
@@ -479,8 +711,14 @@ pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result
         },
         duration_secs: (elapsed * 10.0).round() / 10.0,
         glossary: glossary_path_used,
-        pdf: pdf_path.display().to_string(),
-        cbz: cbz_path.display().to_string(),
+        pdf: pdf_done.clone(),
+        cbz: cbz_done.clone(),
+        formats,
+        long_images: long_images.clone(),
+        annotate_secs: (annotate_secs * 100.0).round() / 100.0,
+        translate_secs: (translate_secs * 100.0).round() / 100.0,
+        render_secs: (render_secs * 100.0).round() / 100.0,
+        package_secs: (package_secs * 100.0).round() / 100.0,
     };
     let _ = write_json(
         &work.join("kumo-report.json"),
@@ -503,9 +741,37 @@ pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result
         tr(lang, "translate.outputs"),
         work.display()
     ));
-    log(&format!("  PDF: {}", pdf_path.display()));
-    log(&format!("  CBZ: {}", cbz_path.display()));
-    log(&format!("  JPG pages: {}", pages_dir.display()));
+    if !pdf_done.is_empty() {
+        log(&format!("  PDF: {pdf_done}"));
+    }
+    if !cbz_done.is_empty() {
+        log(&format!("  CBZ: {cbz_done}"));
+    }
+    if write_pages {
+        log(&format!("  JPG pages: {}", pages_dir.display()));
+    }
+    for l in &long_images {
+        log(&format!("  Long strip: {l}"));
+    }
+    Ok(Some(record))
+}
+
+/// Run the full translation pipeline with human-friendly logs (or JSON when `opts.json`).
+pub fn run_translate(cfg: &Config, opts: TranslateOptions, lang: Lang) -> Result<()> {
+    if opts.json {
+        let log = |m: &str| eprintln!("[kumo] {m}");
+        let rec = run_translate_with_log(cfg, opts, lang, &log)?;
+        match rec {
+            Some(r) => println!("{}", serde_json::to_string_pretty(&r)?),
+            None => println!(
+                "{}",
+                serde_json::json!({"ok": true, "annotations_only": true})
+            ),
+        }
+    } else {
+        let log = |m: &str| println!("[kumo] {m}");
+        run_translate_with_log(cfg, opts, lang, &log)?;
+    }
     Ok(())
 }
 
@@ -540,6 +806,29 @@ pub struct SeriesOptions {
     pub no_end_page: bool,
     pub skip_existing: bool,
     pub glossary: Option<PathBuf>,
+    pub formats: Option<Vec<String>>,
+    pub json: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChapterResult {
+    pub name: String,
+    /// done | skipped | failed
+    pub status: String,
+    pub output: String,
+    #[serde(default)]
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SeriesSummary {
+    pub series: String,
+    pub output: String,
+    pub total: usize,
+    pub translated: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub chapters: Vec<ChapterResult>,
 }
 
 fn discover_chapters(root: &Path, out_root: &Path) -> Vec<(String, PathBuf)> {
@@ -557,9 +846,6 @@ fn discover_chapters(root: &Path, out_root: &Path) -> Vec<(String, PathBuf)> {
         }
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if name.starts_with('.') || name.starts_with('_') {
-            if e.file_type().is_dir() {
-                // still descend? walkdir filter_entry not used; just ignore candidates
-            }
             continue;
         }
         if let Some(oc) = &out_canon {
@@ -581,7 +867,7 @@ fn discover_chapters(root: &Path, out_root: &Path) -> Vec<(String, PathBuf)> {
                 .and_then(|x| x.to_str())
                 .map(|s| s.to_lowercase())
                 .unwrap_or_default();
-            if ext == "cbz" || ext == "zip" {
+            if (ext == "cbz" || ext == "zip") && !is_junk_file(p) {
                 let rel = p.strip_prefix(root).unwrap_or(p).with_extension("");
                 let name = rel.to_string_lossy().replace(['/', '\\'], "-");
                 found.push((name, p.to_path_buf()));
@@ -594,7 +880,7 @@ fn discover_chapters(root: &Path, out_root: &Path) -> Vec<(String, PathBuf)> {
             found.push((name, p.to_path_buf()));
         }
     }
-    found.sort_by_key(|a| a.0.to_lowercase());
+    found.sort_by(|a, b| natural_cmp(&a.0, &b.0));
     found
 }
 
@@ -608,6 +894,7 @@ fn walkdir_ignored(rel: &Path) -> bool {
                 "target" | "node_modules" | "_cache" | "_source" | "pages"
             )
             || s.ends_with("-kumo")
+            || s.ends_with("-kumo-fa")
     })
 }
 
@@ -615,14 +902,18 @@ fn dir_has_images(p: &Path) -> bool {
     std::fs::read_dir(p)
         .map(|rd| {
             rd.flatten()
-                .any(|e| e.path().is_file() && is_image_path(&e.path()))
+                .any(|e| e.path().is_file() && is_image_path(&e.path()) && !is_junk_file(&e.path()))
         })
         .unwrap_or(false)
 }
 
 /// Translate every chapter folder / CBZ found under `input` into `output` (default `<input>-kumo`).
-pub fn run_series(cfg: &Config, opts: SeriesOptions, lang: Lang) -> Result<()> {
-    let log = |m: &str| println!("[kumo] {m}");
+pub fn run_series_with_log(
+    cfg: &Config,
+    opts: SeriesOptions,
+    lang: Lang,
+    log: &dyn Fn(&str),
+) -> Result<SeriesSummary> {
     if !opts.input.is_dir() {
         bail!("series input must be a folder: {}", opts.input.display());
     }
@@ -656,20 +947,29 @@ pub fn run_series(cfg: &Config, opts: SeriesOptions, lang: Lang) -> Result<()> {
         chapters.len(),
         out_root.display()
     ));
-    let mut done = 0usize;
-    let mut skipped = 0usize;
-    let mut failed: Vec<(String, String)> = Vec::new();
+    let mut summary = SeriesSummary {
+        series: series_name.clone(),
+        output: out_root.display().to_string(),
+        total: chapters.len(),
+        ..Default::default()
+    };
     for (idx, (name, path)) in chapters.iter().enumerate() {
         let out_dir = out_root.join(name);
         let base = chapter_base_name(path);
         if opts.skip_existing && out_dir.join(format!("{base}-fa.pdf")).is_file() {
-            skipped += 1;
+            summary.skipped += 1;
             log(&format!(
                 "[{}/{}] skip existing: {}",
                 idx + 1,
                 chapters.len(),
                 name
             ));
+            summary.chapters.push(ChapterResult {
+                name: name.clone(),
+                status: "skipped".into(),
+                output: out_dir.display().to_string(),
+                error: String::new(),
+            });
             continue;
         }
         log(&format!(
@@ -681,30 +981,66 @@ pub fn run_series(cfg: &Config, opts: SeriesOptions, lang: Lang) -> Result<()> {
         ));
         let chapter_opts = TranslateOptions {
             input: path.clone(),
-            output: Some(out_dir),
+            output: Some(out_dir.clone()),
             mock: opts.mock,
             force: opts.force,
             no_end_page: opts.no_end_page,
             annotations_only: false,
             glossary: opts.glossary.clone(),
             series: Some(series_name.clone()),
+            formats: opts.formats.clone(),
+            json: false,
         };
-        match run_translate(cfg, chapter_opts, lang) {
-            Ok(()) => done += 1,
+        match run_translate_with_log(cfg, chapter_opts, lang, log) {
+            Ok(_) => {
+                summary.translated += 1;
+                summary.chapters.push(ChapterResult {
+                    name: name.clone(),
+                    status: "done".into(),
+                    output: out_dir.display().to_string(),
+                    error: String::new(),
+                });
+            }
             Err(e) => {
-                log(&format!("chapter failed: {name}: {e:#}"));
-                failed.push((name.clone(), format!("{e:#}")));
+                let msg = format!("{e:#}");
+                log(&format!("chapter failed: {name}: {msg}"));
+                summary.failed += 1;
+                summary.chapters.push(ChapterResult {
+                    name: name.clone(),
+                    status: "failed".into(),
+                    output: out_dir.display().to_string(),
+                    error: msg,
+                });
             }
         }
     }
     log(&format!(
         "series finished: {} translated, {} skipped, {} failed",
-        done,
-        skipped,
-        failed.len()
+        summary.translated, summary.skipped, summary.failed
     ));
-    if !failed.is_empty() {
-        let names: Vec<String> = failed.iter().map(|(n, _)| n.clone()).collect();
+    Ok(summary)
+}
+
+/// CLI wrapper for series translation; logs to stdout or prints JSON when `opts.json`.
+pub fn run_series(cfg: &Config, opts: SeriesOptions, lang: Lang) -> Result<()> {
+    let json = opts.json;
+    let summary = if json {
+        let log = |m: &str| eprintln!("[kumo] {m}");
+        run_series_with_log(cfg, opts, lang, &log)?
+    } else {
+        let log = |m: &str| println!("[kumo] {m}");
+        run_series_with_log(cfg, opts, lang, &log)?
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+    }
+    if summary.failed > 0 {
+        let names: Vec<String> = summary
+            .chapters
+            .iter()
+            .filter(|c| c.status == "failed")
+            .map(|c| c.name.clone())
+            .collect();
         bail!("some chapters failed: {}", names.join(", "));
     }
     Ok(())
@@ -750,8 +1086,12 @@ pub fn collect_source_texts(input: &Path) -> Result<Vec<String>> {
             input.display()
         );
     }
-    let cache_dir = input.join("_cache").join("annotations");
-    if cache_dir.is_dir() {
+    // a chapter folder or a KUMO output folder both keep translations in _cache/annotations
+    let cache_dirs: Vec<PathBuf> = vec![input.join("_cache").join("annotations")];
+    for cache_dir in cache_dirs {
+        if !cache_dir.is_dir() {
+            continue;
+        }
         let mut files: Vec<PathBuf> = std::fs::read_dir(&cache_dir)?
             .flatten()
             .map(|e| e.path())
@@ -768,7 +1108,7 @@ pub fn collect_source_texts(input: &Path) -> Result<Vec<String>> {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(input)?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_file() && is_image_path(p))
+        .filter(|p| p.is_file() && is_image_path(p) && !is_junk_file(p))
         .collect();
     entries.sort();
     for img in entries {
@@ -806,6 +1146,7 @@ pub fn run_demo(cfg: &Config, out: Option<PathBuf>, lang: Lang) -> Result<()> {
             bbox: [171.0, 98.0, 829.0, 227.0],
             translated: Some(mock_translate("Hello! Welcome to KUMO.", "fa")),
             skip: false,
+            rotation: 0.0,
         },
         Bubble {
             id: Some(1),
@@ -817,6 +1158,7 @@ pub fn run_demo(cfg: &Config, out: Option<PathBuf>, lang: Lang) -> Result<()> {
                 "fa",
             )),
             skip: false,
+            rotation: 0.0,
         },
         Bubble {
             id: Some(2),
@@ -825,6 +1167,7 @@ pub fn run_demo(cfg: &Config, out: Option<PathBuf>, lang: Lang) -> Result<()> {
             bbox: [566.0, 795.0, 947.0, 924.0],
             translated: Some(mock_translate("Your turn!", "fa")),
             skip: false,
+            rotation: 0.0,
         },
     ];
     let mut te = TextEngine::new();
@@ -905,5 +1248,92 @@ mod tests {
         );
         let d = Path::new("/tmp/series/ch 3");
         assert_eq!(default_output(d), PathBuf::from("/tmp/series/ch 3-kumo"));
+    }
+    #[test]
+    fn formats_normalisation() {
+        let f = normalize_formats(&["pdf,long".into(), "JPG".into()]).unwrap();
+        assert_eq!(f, vec!["pdf", "long", "pages"]);
+        assert_eq!(
+            normalize_formats(&["all".into()]).unwrap(),
+            vec!["pdf", "cbz", "pages", "long"]
+        );
+        let f2 = normalize_formats(&["pdf".into(), "pdf".into()]).unwrap();
+        assert_eq!(f2, vec!["pdf"]);
+        assert!(normalize_formats(&["epub".into()]).is_err());
+        assert!(normalize_formats(&[]).is_err());
+    }
+    #[test]
+    fn long_strip_merges_pages_and_splits_when_tall() {
+        let dir = std::env::temp_dir().join(format!("kumo-long-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mk = |w: u32, h: u32, col: [u8; 4]| {
+            let img = image::RgbaImage::from_pixel(w, h, image::Rgba(col));
+            let jp = encode_jpeg(&img, 80).unwrap();
+            ("p.jpg".to_string(), jp)
+        };
+        let pages = vec![
+            mk(40, 60, [200, 30, 30, 255]),
+            mk(50, 40, [30, 30, 200, 255]),
+        ];
+        let out = export_long_strip(&pages, &dir, "ch1", 80).unwrap();
+        assert_eq!(out.len(), 1);
+        let img = image::load_from_memory(&std::fs::read(&out[0]).unwrap())
+            .unwrap()
+            .to_rgb8();
+        // widest page (50) becomes the strip width; 40x60 scales to 50x75 → total 75+40=115
+        assert_eq!(img.width(), 50);
+        assert_eq!(img.height(), 115);
+        // very tall page is split into multiple parts
+        let tall = vec![mk(16, LONG_STRIP_MAX_H + 10, [10, 120, 10, 255])];
+        let parts = export_long_strip(&tall, &dir, "tall", 70).unwrap();
+        assert_eq!(parts.len(), 2);
+        assert!(parts[0].ends_with("tall-fa-long-01.jpg"));
+        assert!(parts[1].ends_with("tall-fa-long-02.jpg"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn long_strip_export_in_pipeline_mock() {
+        let dir = std::env::temp_dir().join(format!("kumo-long-pipe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ch = dir.join("ch1");
+        std::fs::create_dir_all(&ch).unwrap();
+        // two images + sidecars; mock mode skips AI
+        let img = image::RgbaImage::from_pixel(80, 120, image::Rgba([240, 240, 240, 255]));
+        image::DynamicImage::ImageRgba8(img)
+            .save(ch.join("page1.png"))
+            .unwrap();
+        std::fs::copy(ch.join("page1.png"), ch.join("page2.png")).unwrap();
+        for p in ["page1", "page2"] {
+            std::fs::write(
+                ch.join(format!("{p}.json")),
+                r#"{"bubbles":[{"type":"speech","text":"Hello! Welcome to KUMO.","bbox":[100,100,900,500]}]}"#,
+            )
+            .unwrap();
+        }
+        let cfg = Config::default();
+        let opts = TranslateOptions {
+            input: ch.clone(),
+            output: Some(dir.join("out")),
+            mock: true,
+            force: false,
+            no_end_page: false,
+            annotations_only: false,
+            glossary: None,
+            series: None,
+            formats: Some(vec!["pdf".into(), "cbz".into(), "long".into()]),
+            json: false,
+        };
+        let rec = run_translate_with_log(&cfg, opts, crate::i18n::Lang::En, &|_| {})
+            .unwrap()
+            .unwrap();
+        assert_eq!(rec.formats, vec!["pdf", "cbz", "long"]);
+        assert_eq!(rec.long_images.len(), 1);
+        assert!(dir.join("out").join("ch1-fa-long.jpg").is_file());
+        assert!(
+            !dir.join("out").join("pages").exists(),
+            "pages format not selected"
+        );
+        assert!(dir.join("out").join("ch1-fa.pdf").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

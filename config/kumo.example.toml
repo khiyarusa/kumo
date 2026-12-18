@@ -33,6 +33,25 @@ quality = 92
 max_width = 900
 end_page = true
 
+[output]
+# Final artifacts written by `kumo translate` / `kumo series`:
+# "pdf" (main high-quality PDF), "cbz" (with ComicInfo.xml), "pages" (rendered JPG pages),
+# "long" (merged tall webtoon strip images; splits at 45000px)
+formats = ["pdf", "cbz", "pages"]
+
+[novel]
+# Light novel / web novel outputs: "pdf", "epub", "md", "txt", "pages"
+formats = ["pdf", "epub", "md"]
+page_width = 1240
+page_height = 1754
+margin = 110
+font_size = 38.0
+line_height = 1.9
+quality = 90
+cover = true
+page_numbers = true
+author = ""
+
 [branding]
 team_name = "KUMO"
 channel = "@KUMOMANGWA"

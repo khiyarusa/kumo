@@ -207,53 +207,59 @@ pub fn clean_text_region(img: &mut RgbaImage, r: Rect) {
             }
         }
     }
-    // diffusion inpaint: only masked pixels change; valid pixels stay untouched
-    let mut pixels: Vec<[u8; 4]> = (0..bw * bh)
-        .map(|i| {
-            let xx = (i % bw) as i32;
-            let yy = (i / bw) as i32;
-            let p = img.get_pixel((x0 + xx) as u32, (y0 + yy) as u32);
-            [p[0], p[1], p[2], p[3]]
-        })
+    // diffusion inpaint: only masked pixels change; valid pixels stay untouched.
+    // Optimised: iterate only over masked pixels with two reusable buffers (no per-pass clones).
+    let masked: Vec<usize> = dil
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &m)| if m { Some(i) } else { None })
         .collect();
+    if masked.is_empty() {
+        return;
+    }
+    let read_px = |xx: usize, yy: usize| -> [u8; 4] {
+        let p = img.get_pixel((x0 + xx as i32) as u32, (y0 + yy as i32) as u32);
+        [p[0], p[1], p[2], p[3]]
+    };
+    let mut pixels: Vec<[u8; 4]> = (0..bw * bh).map(|i| read_px(i % bw, i / bw)).collect();
+    let mut next = pixels.clone();
     let valid: Vec<bool> = dil.iter().map(|&m| !m).collect();
     for _pass in 0..28 {
-        let prev = pixels.clone();
-        for yy in 1..bh.saturating_sub(1) {
-            for xx in 1..bw.saturating_sub(1) {
-                let idx = yy * bw + xx;
-                if !dil[idx] {
-                    continue;
-                }
-                let mut sum = [0u32; 4];
-                let mut n = 0u32;
-                for dy in -1i32..=1 {
-                    for dx in -1i32..=1 {
-                        if dx == 0 && dy == 0 {
-                            continue;
-                        }
-                        let nx = (xx as i32 + dx) as usize;
-                        let ny = (yy as i32 + dy) as usize;
-                        let ni = ny * bw + nx;
-                        if !valid[ni] {
-                            continue;
-                        }
-                        for c in 0..4 {
-                            sum[c] += prev[ni][c] as u32;
-                        }
-                        n += 1;
+        next.copy_from_slice(&pixels);
+        for &idx in &masked {
+            let xx = (idx % bw) as i32;
+            let yy = (idx / bw) as i32;
+            if xx <= 0 || yy <= 0 || xx + 1 >= bw as i32 || yy + 1 >= bh as i32 {
+                continue;
+            }
+            let mut sum = [0u32; 4];
+            let mut n = 0u32;
+            for dy in -1i32..=1 {
+                let ny = (yy + dy) as usize;
+                for dx in -1i32..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
                     }
-                }
-                if n > 0 {
-                    let d = n.max(1);
-                    for c in 0..4 {
-                        pixels[idx][c] = (sum[c] / d) as u8;
+                    let ni = ny * bw + (xx + dx) as usize;
+                    if !valid[ni] {
+                        continue;
                     }
-                } else {
-                    pixels[idx] = [bg[0], bg[1], bg[2], 255];
+                    let q = pixels[ni];
+                    sum[0] += q[0] as u32;
+                    sum[1] += q[1] as u32;
+                    sum[2] += q[2] as u32;
+                    sum[3] += q[3] as u32;
+                    n += 1;
                 }
             }
+            if n > 0 {
+                let avg = |s: u32| s.checked_div(n).unwrap_or(0) as u8;
+                next[idx] = [avg(sum[0]), avg(sum[1]), avg(sum[2]), avg(sum[3])];
+            } else {
+                next[idx] = [bg[0], bg[1], bg[2], 255];
+            }
         }
+        std::mem::swap(&mut pixels, &mut next);
     }
     for yy in 0..bh {
         for xx in 0..bw {
@@ -325,6 +331,118 @@ pub fn draw_plate(img: &mut RgbaImage, r: Rect, pad: f32) {
             }
             c[3] = (c[3] as f32 * edge) as u8;
             blend(img, x, y, c);
+        }
+    }
+}
+
+/// Fraction of sampled pixels inside `r` that differ strongly from the dominant colour.
+/// Used to decide when text needs a contrast halo on busy artwork.
+pub fn region_busy(img: &RgbaImage, r: Rect) -> f32 {
+    let (iw, ih) = (img.width() as i32, img.height() as i32);
+    let x0 = (r.x as i32).clamp(0, iw);
+    let y0 = (r.y as i32).clamp(0, ih);
+    let x1 = ((r.x + r.w) as i32).clamp(0, iw);
+    let y1 = ((r.y + r.h) as i32).clamp(0, ih);
+    if x1 <= x0 || y1 <= y0 {
+        return 0.0;
+    }
+    let bg = dominant_color(img, r);
+    let step = ((x1 - x0).min(y1 - y0) / 36).clamp(2, 8);
+    let mut total = 0u32;
+    let mut busy = 0u32;
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            let p = img.get_pixel(x as u32, y as u32);
+            let d = (p[0] as i32 - bg[0] as i32)
+                .abs()
+                .max((p[1] as i32 - bg[1] as i32).abs())
+                .max((p[2] as i32 - bg[2] as i32).abs());
+            if d > 70 {
+                busy += 1;
+            }
+            total += 1;
+            x += step;
+        }
+        y += step;
+    }
+    if total == 0 {
+        0.0
+    } else {
+        busy as f32 / total as f32
+    }
+}
+
+/// Bilinear-rotate a transparent text layer (positive degrees = clockwise on screen).
+fn rotate_layer(src: &RgbaImage, deg: f32) -> RgbaImage {
+    let w = src.width() as i32;
+    let h = src.height() as i32;
+    let mut out = RgbaImage::from_pixel(src.width(), src.height(), Rgba([0, 0, 0, 0]));
+    let rad = deg.to_radians();
+    let (sn, cs) = (rad.sin(), rad.cos());
+    let cx = (w as f32 - 1.0) / 2.0;
+    let cy = (h as f32 - 1.0) / 2.0;
+    for y in 0..h {
+        for x in 0..w {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            // inverse mapping (source = R(-deg) * dst)
+            let sx = cx + dx * cs + dy * sn;
+            let sy = cy - dx * sn + dy * cs;
+            if sx < -1.0 || sy < -1.0 || sx > w as f32 || sy > h as f32 {
+                continue;
+            }
+            let x0 = sx.floor() as i32;
+            let y0 = sy.floor() as i32;
+            let fx = sx - x0 as f32;
+            let fy = sy - y0 as f32;
+            let mut acc = [0f32; 3];
+            let mut a_acc = 0f32;
+            let mut w_acc = 0f32;
+            for (ox, oy, wgt) in [
+                (0, 0, (1.0 - fx) * (1.0 - fy)),
+                (1, 0, fx * (1.0 - fy)),
+                (0, 1, (1.0 - fx) * fy),
+                (1, 1, fx * fy),
+            ] {
+                if wgt <= 0.0 {
+                    continue;
+                }
+                let px = x0 + ox;
+                let py = y0 + oy;
+                if px < 0 || py < 0 || px >= w || py >= h {
+                    continue;
+                }
+                let p = src.get_pixel(px as u32, py as u32);
+                let a = p[3] as f32 * wgt;
+                acc[0] += p[0] as f32 * a;
+                acc[1] += p[1] as f32 * a;
+                acc[2] += p[2] as f32 * a;
+                a_acc += a;
+                w_acc += wgt;
+            }
+            if a_acc > 1.0 && w_acc > 0.001 {
+                out.put_pixel(
+                    x as u32,
+                    y as u32,
+                    Rgba([
+                        (acc[0] / a_acc).round() as u8,
+                        (acc[1] / a_acc).round() as u8,
+                        (acc[2] / a_acc).round() as u8,
+                        (a_acc / w_acc).clamp(0.0, 255.0).round() as u8,
+                    ]),
+                );
+            }
+        }
+    }
+    out
+}
+
+fn blend_layer(img: &mut RgbaImage, layer: &RgbaImage, ox: i32, oy: i32) {
+    for (x, y, p) in layer.enumerate_pixels() {
+        if p[3] > 2 {
+            blend(img, ox + x as i32, oy + y as i32, [p[0], p[1], p[2], p[3]]);
         }
     }
 }
@@ -453,19 +571,70 @@ pub fn render_page(
             .clamp(20.0, 96.0)
             .min(rect.w * 0.5)
             .max(18.0);
-        let (px, fits) = te.draw_fitted_checked(
-            &mut img,
-            t,
-            inner,
-            family,
-            weight,
-            color,
-            max_size,
-            8.0,
-            line_factor,
-            max_lines,
-            shadow,
-        );
+        // contrast halo when the text sits directly on busy artwork (never on glass plates)
+        let outline = if !plate && region_busy(&img, rect) > 0.22 {
+            Some(if bg_light {
+                [255u8, 255, 255, 210]
+            } else {
+                [4u8, 6, 14, 235]
+            })
+        } else {
+            None
+        };
+        let rot = if b.rotation.is_finite() {
+            b.rotation.clamp(-45.0, 45.0)
+        } else {
+            0.0
+        };
+        let (px, fits) = if rot.abs() >= 2.0 && rect.w >= 16.0 && rect.h >= 16.0 {
+            // rotated/tilted bubble: render on a transparent layer, rotate, then alpha-blend
+            let lw = rect.w.ceil() as u32;
+            let lh = rect.h.ceil() as u32;
+            let mut layer = RgbaImage::from_pixel(lw, lh, Rgba([0, 0, 0, 0]));
+            let layer_rect = Rect {
+                x: pad_x,
+                y: pad_y,
+                w: (lw as f32 - 2.0 * pad_x).max(4.0),
+                h: (lh as f32 - 2.0 * pad_y).max(4.0),
+            };
+            let r = te.draw_fitted_checked(
+                &mut layer,
+                t,
+                layer_rect,
+                family,
+                weight,
+                color,
+                max_size,
+                8.0,
+                line_factor,
+                max_lines,
+                shadow,
+                outline,
+            );
+            let rotated = rotate_layer(&layer, rot);
+            blend_layer(
+                &mut img,
+                &rotated,
+                rect.x.round() as i32,
+                rect.y.round() as i32,
+            );
+            r
+        } else {
+            te.draw_fitted_checked(
+                &mut img,
+                t,
+                inner,
+                family,
+                weight,
+                color,
+                max_size,
+                8.0,
+                line_factor,
+                max_lines,
+                shadow,
+                outline,
+            )
+        };
         min_font = min_font.min(px);
         if !fits {
             overflow.push(bi);
@@ -726,7 +895,7 @@ pub fn make_end_page(cfg: &Config, te: &mut TextEngine) -> RgbaImage {
     img
 }
 
-fn aura_background(w: u32, h: u32) -> RgbaImage {
+pub fn aura_background(w: u32, h: u32) -> RgbaImage {
     let mut img = RgbaImage::new(w, h);
     let cx = w as f32 * 0.5;
     let cy = h as f32 * 0.42;

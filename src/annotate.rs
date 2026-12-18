@@ -59,9 +59,10 @@ fn vision_prompt() -> &'static str {
     r#"You are KUMO Vision, a professional manga/manhwa OCR and layout analyst.
 Analyze this image slice and list every story text block that should be translated.
 Return ONLY valid JSON (no markdown, no commentary):
-{"bubbles":[{"type":"speech|narration|thought|system|shout|sfx","text":"original text","bbox":[x0,y0,x1,y1]}]}
+{"bubbles":[{"type":"speech|narration|thought|system|shout|sfx","text":"original text","bbox":[x0,y0,x1,y1],"rotation":0}]}
 Rules:
 - bbox is [x0,y0,x1,y1] normalized 0..1000 on THIS image, an axis-aligned box around the interior text area where the translated text should be placed (inside the speech bubble / narration box / caption).
+- rotation: optional tilt of the text/bubble in degrees, positive = clockwise, range -45..45 (e.g. 12 for a slightly tilted bubble; use 0 when the text is horizontal). Vertical Japanese text in a normal upright panel is 0.
 - Read right-to-left manga panels and top-to-bottom webtoons carefully; list in natural reading order.
 - one entry per bubble or text block; preserve line breaks with \n; never merge separate bubbles or speakers.
 - type hints: speech = normal dialogue; shout = screaming/emphasized dialogue; thought = inner monologue or thought bubble; narration = captions/boxes/recap text; system = game/status window text; sfx = readable sound-effect lettering.

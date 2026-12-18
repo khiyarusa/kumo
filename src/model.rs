@@ -17,6 +17,9 @@ pub struct Bubble {
     pub translated: Option<String>,
     #[serde(default)]
     pub skip: bool,
+    /// Optional tilt of the bubble/text in degrees (positive = clockwise, clamped to ±45).
+    #[serde(default)]
+    pub rotation: f32,
 }
 fn d_speech() -> String {
     "speech".into()
@@ -157,6 +160,7 @@ mod tests {
             bbox: [0.0; 4],
             translated: None,
             skip: false,
+            rotation: 0.0,
         };
         assert_eq!(
             classify_bubble(&mk("Hello! Welcome to KUMO.", "speech")),

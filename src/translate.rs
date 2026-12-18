@@ -81,7 +81,7 @@ pub fn mock_translate(text: &str, target: &str) -> String {
     text.to_string()
 }
 
-fn parse_translation_array(
+pub(crate) fn parse_translation_array(
     content: &str,
     expected: usize,
     ids: &[usize],

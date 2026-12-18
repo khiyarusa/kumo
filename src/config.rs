@@ -40,6 +40,25 @@ quality = 92
 max_width = 900
 end_page = true
 
+[output]
+# Final artifacts written by `kumo translate` / `kumo series`:
+# "pdf" (main high-quality PDF), "cbz" (with ComicInfo.xml), "pages" (rendered JPG pages),
+# "long" (merged tall webtoon strip images; splits at 45000px)
+formats = ["pdf", "cbz", "pages"]
+
+[novel]
+# Light novel / web novel outputs: "pdf", "epub", "md", "txt", "pages"
+formats = ["pdf", "epub", "md"]
+page_width = 1240
+page_height = 1754
+margin = 110
+font_size = 38.0
+line_height = 1.9
+quality = 90
+cover = true
+page_numbers = true
+author = ""
+
 [branding]
 team_name = "KUMO"
 channel = "@KUMOMANGWA"
@@ -73,6 +92,10 @@ pub struct Config {
     pub style: StyleConfig,
     #[serde(default)]
     pub render: RenderConfig,
+    #[serde(default)]
+    pub output: OutputConfig,
+    #[serde(default)]
+    pub novel: NovelConfig,
     #[serde(default)]
     pub branding: BrandingConfig,
     #[serde(default)]
@@ -197,6 +220,83 @@ impl Default for RenderConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutputConfig {
+    #[serde(default = "d_formats")]
+    pub formats: Vec<String>,
+}
+fn d_formats() -> Vec<String> {
+    vec!["pdf".into(), "cbz".into(), "pages".into()]
+}
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self {
+            formats: d_formats(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NovelConfig {
+    #[serde(default = "d_novel_formats")]
+    pub formats: Vec<String>,
+    #[serde(default = "d_novel_pw")]
+    pub page_width: u32,
+    #[serde(default = "d_novel_ph")]
+    pub page_height: u32,
+    #[serde(default = "d_novel_margin")]
+    pub margin: u32,
+    #[serde(default = "d_novel_font")]
+    pub font_size: f32,
+    #[serde(default = "d_novel_lh")]
+    pub line_height: f32,
+    #[serde(default = "d_novel_quality")]
+    pub quality: u8,
+    #[serde(default = "d_true")]
+    pub cover: bool,
+    #[serde(default = "d_true")]
+    pub page_numbers: bool,
+    #[serde(default)]
+    pub author: String,
+}
+fn d_novel_formats() -> Vec<String> {
+    vec!["pdf".into(), "epub".into(), "md".into()]
+}
+fn d_novel_pw() -> u32 {
+    1240
+}
+fn d_novel_ph() -> u32 {
+    1754
+}
+fn d_novel_margin() -> u32 {
+    110
+}
+fn d_novel_font() -> f32 {
+    38.0
+}
+fn d_novel_lh() -> f32 {
+    1.9
+}
+fn d_novel_quality() -> u8 {
+    90
+}
+impl Default for NovelConfig {
+    fn default() -> Self {
+        Self {
+            formats: d_novel_formats(),
+            page_width: d_novel_pw(),
+            page_height: d_novel_ph(),
+            margin: d_novel_margin(),
+            font_size: d_novel_font(),
+            line_height: d_novel_lh(),
+            quality: d_novel_quality(),
+            cover: true,
+            page_numbers: true,
+            author: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrandingConfig {
     #[serde(default = "d_team")]
     pub team_name: String,
@@ -298,6 +398,8 @@ impl Default for Config {
                 extra_rules: vec![],
             },
             render: RenderConfig::default(),
+            output: OutputConfig::default(),
+            novel: NovelConfig::default(),
             branding: BrandingConfig::default(),
             dream: DreamConfig::default(),
             ui: UiConfig::default(),
@@ -435,6 +537,8 @@ impl Config {
             "ai": ai,
             "style": self.style,
             "render": self.render,
+            "output": self.output,
+            "novel": self.novel,
             "branding": self.branding,
             "dream": self.dream,
             "ui": self.ui,

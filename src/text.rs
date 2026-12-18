@@ -146,6 +146,7 @@ impl TextEngine {
     }
 
     /// Draw centred text inside `rect`; returns the chosen font size and whether it fits at `min_size`.
+    /// `outline` (optional colour) draws a thin halo around glyphs so text stays readable on busy art.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_fitted_checked(
         &mut self,
@@ -160,6 +161,7 @@ impl TextEngine {
         line_factor: f32,
         max_lines: usize,
         shadow: bool,
+        outline: Option<[u8; 4]>,
     ) -> (f32, bool) {
         if text.trim().is_empty() {
             return (0.0, true);
@@ -183,8 +185,113 @@ impl TextEngine {
             let sh = [0u8, 0, 0, (color[3] as f32 * 0.55) as u8];
             self.draw_buffer(img, &buffer, ox + 1.5, oy + 1.8, rect.w, sh);
         }
+        if let Some(oc) = outline {
+            let r = (fit.size * 0.055).clamp(1.2, 2.6);
+            for (dx, dy) in [
+                (-r, 0.0),
+                (r, 0.0),
+                (0.0, -r),
+                (0.0, r),
+                (-r * 0.72, -r * 0.72),
+                (r * 0.72, -r * 0.72),
+                (-r * 0.72, r * 0.72),
+                (r * 0.72, r * 0.72),
+            ] {
+                self.draw_buffer(img, &buffer, ox + dx, oy + dy, rect.w, oc);
+            }
+        }
         self.draw_buffer(img, &buffer, ox, oy, rect.w, color);
         (fit.size, fit.fits)
+    }
+
+    /// Height needed to wrap `text` in a column of `width` at a fixed font size.
+    pub fn measure_prose(
+        &mut self,
+        text: &str,
+        width: f32,
+        family: &str,
+        weight: u16,
+        size: f32,
+        line_factor: f32,
+    ) -> f32 {
+        if text.trim().is_empty() {
+            return 0.0;
+        }
+        let b = self.make_buffer(text, width, size, family, weight, line_factor);
+        Self::measure(&b).1
+    }
+
+    /// Draw wrapped prose starting at `top` inside `[x, x + width]`, right-aligned for RTL text.
+    /// Returns the height used. Used by the novel/light-novel typesetter.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_prose_at(
+        &mut self,
+        img: &mut RgbaImage,
+        text: &str,
+        x: f32,
+        top: f32,
+        width: f32,
+        family: &str,
+        weight: u16,
+        color: [u8; 4],
+        size: f32,
+        line_factor: f32,
+        align_right: bool,
+    ) -> f32 {
+        if text.trim().is_empty() {
+            return 0.0;
+        }
+        let buffer = self.make_buffer(text, width, size, family, weight, line_factor);
+        let (_w, th) = Self::measure(&buffer);
+        let c = CColor::rgba(color[0], color[1], color[2], color[3]);
+        let (iw, ih) = (img.width() as i32, img.height() as i32);
+        for run in buffer.layout_runs() {
+            let free = (width - run.line_w).max(0.0);
+            let line_dx = if align_right {
+                if run.rtl {
+                    0.0
+                } else {
+                    free
+                }
+            } else if run.rtl {
+                -free
+            } else {
+                0.0
+            };
+            for glyph in run.glyphs.iter() {
+                let pg = glyph.physical((0.0, 0.0), 1.0);
+                let gx = x + line_dx + pg.x as f32;
+                let gy = top + run.line_y + pg.y as f32;
+                self.cache
+                    .with_pixels(&mut self.fs, pg.cache_key, c, |dx, dy, px| {
+                        let px_x = gx as i32 + dx;
+                        let px_y = gy as i32 + dy;
+                        if px_x >= 0 && px_y >= 0 && px_x < iw && px_y < ih {
+                            let a = px.a() as f32 / 255.0;
+                            if a <= 0.001 {
+                                return;
+                            }
+                            let p = img.get_pixel_mut(px_x as u32, px_y as u32);
+                            let sa = a * (color[3] as f32 / 255.0);
+                            let da = p[3] as f32 / 255.0;
+                            let out_a = sa + da * (1.0 - sa);
+                            if out_a <= 0.001 {
+                                return;
+                            }
+                            let r = (px.r() as f32 * sa + p[0] as f32 * da * (1.0 - sa)) / out_a;
+                            let g = (px.g() as f32 * sa + p[1] as f32 * da * (1.0 - sa)) / out_a;
+                            let b = (px.b() as f32 * sa + p[2] as f32 * da * (1.0 - sa)) / out_a;
+                            *p = image::Rgba([
+                                r.round() as u8,
+                                g.round() as u8,
+                                b.round() as u8,
+                                (out_a * 255.0).round() as u8,
+                            ]);
+                        }
+                    });
+            }
+        }
+        th
     }
 
     /// Draw multi-line text centred horizontally at a known font size; returns total height.

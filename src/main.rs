@@ -8,6 +8,7 @@ mod dream;
 mod glossary;
 mod i18n;
 mod model;
+mod novel;
 mod pdf;
 mod pipeline;
 mod render;
@@ -92,6 +93,12 @@ enum Cmd {
         /// Series name recorded in reports / translation memory (auto-derived when omitted)
         #[arg(long)]
         series: Option<String>,
+        /// Output formats: comma list of pdf,cbz,pages,long (default from config [output].formats)
+        #[arg(long)]
+        formats: Option<String>,
+        /// Print a machine-readable JSON report on stdout (logs go to stderr)
+        #[arg(long)]
+        json: bool,
     },
     /// Translate every chapter folder / CBZ inside a series folder
     Series {
@@ -109,6 +116,12 @@ enum Cmd {
         skip_existing: bool,
         #[arg(long)]
         glossary: Option<PathBuf>,
+        /// Output formats: comma list of pdf,cbz,pages,long
+        #[arg(long)]
+        formats: Option<String>,
+        /// Print a JSON summary on stdout (logs go to stderr)
+        #[arg(long)]
+        json: bool,
     },
     /// Manage a per-series glossary (glossary.toml: names, terms, extra style rules)
     Glossary {
@@ -125,6 +138,33 @@ enum Cmd {
     },
     /// Show aggregate stats from your translation history
     Stats {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Translate a light novel / web novel (EPUB, TXT, MD, HTML) into Persian PDF, EPUB, MD, TXT
+    Novel {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Output formats: comma list of pdf,epub,md,txt,pages (default from config [novel].formats)
+        #[arg(long)]
+        formats: Option<String>,
+        #[arg(long)]
+        mock: bool,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        glossary: Option<PathBuf>,
+        #[arg(long)]
+        series: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        author: Option<String>,
+        /// Tone override: colloquial | formal
+        #[arg(long)]
+        tone: Option<String>,
+        /// Print a machine-readable JSON report on stdout (logs go to stderr)
         #[arg(long)]
         json: bool,
     },
@@ -711,6 +751,8 @@ fn run() -> Result<()> {
             annotations_only,
             glossary,
             series,
+            formats,
+            json,
         } => {
             let (cfg, lang) = load_cfg(&cli)?;
             let opts = pipeline::TranslateOptions {
@@ -722,6 +764,8 @@ fn run() -> Result<()> {
                 annotations_only: *annotations_only,
                 glossary: glossary.clone(),
                 series: series.clone(),
+                formats: formats.as_ref().map(|f| vec![f.clone()]),
+                json: *json,
             };
             pipeline::run_translate(&cfg, opts, lang)?;
         }
@@ -733,6 +777,8 @@ fn run() -> Result<()> {
             no_end_page,
             skip_existing,
             glossary,
+            formats,
+            json,
         } => {
             let (cfg, lang) = load_cfg(&cli)?;
             let opts = pipeline::SeriesOptions {
@@ -743,6 +789,8 @@ fn run() -> Result<()> {
                 no_end_page: *no_end_page,
                 skip_existing: *skip_existing,
                 glossary: glossary.clone(),
+                formats: formats.as_ref().map(|f| vec![f.clone()]),
+                json: *json,
             };
             pipeline::run_series(&cfg, opts, lang)?;
         }
@@ -757,6 +805,35 @@ fn run() -> Result<()> {
         Cmd::Stats { json } => {
             let (_, lang) = load_cfg(&cli)?;
             run_stats(lang, *json)?;
+        }
+        Cmd::Novel {
+            input,
+            output,
+            formats,
+            mock,
+            force,
+            glossary,
+            series,
+            title,
+            author,
+            tone,
+            json,
+        } => {
+            let (cfg, _lang) = load_cfg(&cli)?;
+            let opts = novel::NovelOptions {
+                input: input.clone(),
+                output: output.clone(),
+                formats: formats.as_ref().map(|f| vec![f.clone()]),
+                mock: *mock,
+                force: *force,
+                glossary: glossary.clone(),
+                series: series.clone(),
+                title: title.clone(),
+                author: author.clone(),
+                tone: tone.clone(),
+                json: *json,
+            };
+            novel::run_novel(&cfg, opts)?;
         }
         Cmd::Demo { output } => {
             let (cfg, lang) = load_cfg(&cli)?;
