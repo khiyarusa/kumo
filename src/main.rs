@@ -5,14 +5,17 @@ mod annotate;
 mod config;
 mod doctor;
 mod dream;
+mod glossary;
 mod i18n;
 mod model;
 mod pdf;
 mod pipeline;
 mod render;
 mod text;
+mod tm;
 mod translate;
 mod ui;
+mod util;
 
 use anyhow::{anyhow, Result};
 use clap::{Parser, Subcommand};
@@ -20,6 +23,7 @@ use std::path::PathBuf;
 
 use crate::ai::{msg_system, msg_user, AiClient};
 use crate::config::Config;
+use crate::glossary::GlossaryFile;
 use crate::i18n::{tr, Lang};
 
 #[derive(Parser)]
@@ -82,6 +86,47 @@ enum Cmd {
         /// Only produce sidecar annotation JSON (no rendering)
         #[arg(long)]
         annotations_only: bool,
+        /// Explicit series glossary file (otherwise glossary.toml is auto-discovered)
+        #[arg(long)]
+        glossary: Option<PathBuf>,
+        /// Series name recorded in reports / translation memory (auto-derived when omitted)
+        #[arg(long)]
+        series: Option<String>,
+    },
+    /// Translate every chapter folder / CBZ inside a series folder
+    Series {
+        input: PathBuf,
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        mock: bool,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        no_end_page: bool,
+        /// Skip chapters whose PDF already exists in the output folder
+        #[arg(long)]
+        skip_existing: bool,
+        #[arg(long)]
+        glossary: Option<PathBuf>,
+    },
+    /// Manage a per-series glossary (glossary.toml: names, terms, extra style rules)
+    Glossary {
+        /// Glossary file to use (default: ./glossary.toml)
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[command(subcommand)]
+        cmd: GlossaryCmd,
+    },
+    /// Inspect or manage the persistent translation memory (~/.kumo/tm.json)
+    Tm {
+        #[command(subcommand)]
+        cmd: TmCmd,
+    },
+    /// Show aggregate stats from your translation history
+    Stats {
+        #[arg(long)]
+        json: bool,
     },
     /// Render the offline demo chapter (no API key needed)
     Demo {
@@ -135,6 +180,412 @@ enum Cmd {
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
     },
+}
+
+#[derive(Subcommand)]
+enum GlossaryCmd {
+    /// Show terms and extra rules in the glossary file
+    List,
+    /// Add or update a term: source English => Persian translation
+    Add { source: String, target: String },
+    /// Remove a term by its source text
+    Remove { source: String },
+    /// Add a free-form series style rule
+    Rule { text: Vec<String> },
+    /// Build/expand the glossary from a chapter's annotation cache/sidecar using AI
+    Extract {
+        input: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Ignore the existing file and rebuild from scratch
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum TmCmd {
+    /// Show translation-memory size, reuse count and path
+    Stats,
+    /// Search remembered lines (source or translation)
+    Search { query: Vec<String> },
+    /// Export the whole TM as a TSV file (for spreadsheets / CAT tools)
+    Export { output: PathBuf },
+    /// Delete all remembered translations
+    Clear {
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+fn run_glossary(cfg: &Config, lang: Lang, file: Option<PathBuf>, cmd: &GlossaryCmd) -> Result<()> {
+    let default_file = || {
+        file.clone()
+            .unwrap_or_else(|| PathBuf::from("glossary.toml"))
+    };
+    match cmd {
+        GlossaryCmd::List => {
+            let path = default_file();
+            let g = GlossaryFile::load(&path)?;
+            if g.is_empty() {
+                println!(
+                    "{}",
+                    if lang.is_fa() {
+                        "واژه‌نامه خالی است."
+                    } else {
+                        "Glossary is empty."
+                    }
+                );
+            }
+            if !g.series.is_empty() {
+                println!(
+                    "{}: {}",
+                    if lang.is_fa() { "سری" } else { "series" },
+                    g.series
+                );
+            }
+            println!("{} ({}):", path.display(), g.terms.len());
+            for (k, v) in &g.terms {
+                println!("  {k} => {v}");
+            }
+            if !g.extra_rules.is_empty() {
+                println!(
+                    "{}:",
+                    if lang.is_fa() {
+                        "قوانین سبک"
+                    } else {
+                        "extra rules"
+                    }
+                );
+                for r in &g.extra_rules {
+                    println!("  - {r}");
+                }
+            }
+        }
+        GlossaryCmd::Add { source, target } => {
+            let path = default_file();
+            let mut g = if path.is_file() {
+                GlossaryFile::load(&path)?
+            } else {
+                GlossaryFile::default()
+            };
+            g.terms
+                .insert(source.trim().to_string(), target.trim().to_string());
+            g.save(&path)?;
+            println!(
+                "✓ {} => {}  ({})",
+                source.trim(),
+                target.trim(),
+                path.display()
+            );
+        }
+        GlossaryCmd::Remove { source } => {
+            let path = default_file();
+            let mut g = GlossaryFile::load(&path)
+                .map_err(|_| anyhow!("glossary not found: {}", path.display()))?;
+            if g.terms.remove(source.trim()).is_some() {
+                g.save(&path)?;
+                println!("✓ removed: {}  ({})", source.trim(), path.display());
+            } else {
+                return Err(anyhow!("term not found in glossary: {}", source.trim()));
+            }
+        }
+        GlossaryCmd::Rule { text } => {
+            let path = default_file();
+            let mut g = if path.is_file() {
+                GlossaryFile::load(&path)?
+            } else {
+                GlossaryFile::default()
+            };
+            let rule = text.join(" ").trim().to_string();
+            if rule.is_empty() {
+                return Err(anyhow!("rule text is empty"));
+            }
+            if !g.extra_rules.iter().any(|r| r == &rule) {
+                g.extra_rules.push(rule.clone());
+            }
+            g.save(&path)?;
+            println!("✓ rule added  ({})", path.display());
+        }
+        GlossaryCmd::Extract { input, out, force } => {
+            if !input.exists() {
+                return Err(anyhow!("input not found: {}", input.display()));
+            }
+            let texts = pipeline::collect_source_texts(input)?;
+            if texts.is_empty() {
+                return Err(anyhow!(
+                    "no annotation cache / sidecar text found in {}. First run: kumo translate {} --annotations-only (needs the vision model or sidecar JSON files).",
+                    input.display(),
+                    input.display()
+                ));
+            }
+            let path = out.clone().unwrap_or_else(|| {
+                let base = if input.is_dir() {
+                    input.clone()
+                } else {
+                    input
+                        .parent()
+                        .map(|p| p.to_path_buf())
+                        .unwrap_or_else(|| PathBuf::from("."))
+                };
+                base.join("glossary.toml")
+            });
+            let existing = if path.is_file() && !*force {
+                GlossaryFile::load(&path)?
+            } else {
+                GlossaryFile::default()
+            };
+            let series = if !existing.series.trim().is_empty() {
+                existing.series.clone()
+            } else {
+                input
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "series".into())
+            };
+            let before = existing.terms.len();
+            println!(
+                "☁️  {} {} {}...",
+                if lang.is_fa() {
+                    "ساخت واژه‌نامه از"
+                } else {
+                    "Building glossary from"
+                },
+                texts.len(),
+                if lang.is_fa() {
+                    "خط داستان"
+                } else {
+                    "lines"
+                }
+            );
+            let built = glossary::extract_from_texts(cfg, &texts, &existing, &series)?;
+            built.save(&path)?;
+            let added = built.terms.len().saturating_sub(before);
+            println!(
+                "✓ {} ({} {}, {} {}) → {}",
+                if lang.is_fa() {
+                    "واژه‌نامه ذخیره شد"
+                } else {
+                    "Glossary saved"
+                },
+                built.terms.len(),
+                if lang.is_fa() { "واژه" } else { "terms" },
+                built.extra_rules.len(),
+                if lang.is_fa() { "قانون" } else { "rules" },
+                path.display()
+            );
+            println!("  +{added} new; next `kumo translate` will pick it up automatically");
+        }
+    }
+    Ok(())
+}
+
+fn run_tm(lang: Lang, cmd: &TmCmd) -> Result<()> {
+    let mut tm = tm::TranslationMemory::open_default();
+    match cmd {
+        TmCmd::Stats => {
+            let (entries, uses, series) = tm.stats();
+            println!(
+                "{}: {}",
+                if lang.is_fa() {
+                    "فایل حافظه‌ی ترجمه"
+                } else {
+                    "Translation memory file"
+                },
+                tm.path().display()
+            );
+            println!(
+                "  {}: {entries}",
+                if lang.is_fa() {
+                    "عبارت‌ها"
+                } else {
+                    "entries"
+                }
+            );
+            println!(
+                "  {}: {uses}",
+                if lang.is_fa() {
+                    "دفعات استفاده"
+                } else {
+                    "total uses"
+                }
+            );
+            println!(
+                "  {}: {series}",
+                if lang.is_fa() {
+                    "سری‌ها"
+                } else {
+                    "series"
+                }
+            );
+        }
+        TmCmd::Search { query } => {
+            let needle = query.join(" ");
+            let hits = tm::search(&tm, &needle, 25);
+            if hits.is_empty() {
+                println!(
+                    "{}",
+                    if lang.is_fa() {
+                        "چیزی پیدا نشد."
+                    } else {
+                        "No matches."
+                    }
+                );
+            }
+            for e in hits {
+                println!(
+                    "{}  =>  {}   [{} · {} · ×{} · {}]",
+                    e.source,
+                    e.translation,
+                    e.kind,
+                    e.target,
+                    e.count,
+                    if e.series.is_empty() {
+                        "—"
+                    } else {
+                        e.series.as_str()
+                    }
+                );
+            }
+        }
+        TmCmd::Export { output } => {
+            let path = if output.is_absolute() {
+                output.clone()
+            } else {
+                std::env::current_dir()
+                    .unwrap_or_else(|_| PathBuf::from("."))
+                    .join(output)
+            };
+            let mut out = String::from(
+                "source	translation	kind	target	count	series
+",
+            );
+            let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+            for e in tm.entries() {
+                out.push_str(&format!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\n",
+                    clean(&e.source),
+                    clean(&e.translation),
+                    clean(&e.kind),
+                    clean(&e.target),
+                    e.count,
+                    clean(&e.series)
+                ));
+            }
+            util::write_atomic_str(&path, &out)?;
+            println!(
+                "✓ {} {}",
+                if lang.is_fa() {
+                    "خروجی ذخیره شد:"
+                } else {
+                    "Exported"
+                },
+                path.display()
+            );
+        }
+        TmCmd::Clear { yes } => {
+            if !*yes {
+                return Err(anyhow!(
+                    "pass --yes to clear the translation memory ({})",
+                    tm.path().display()
+                ));
+            }
+            tm.clear();
+            tm.save()?;
+            println!("✓ {} cleared", tm.path().display());
+        }
+    }
+    Ok(())
+}
+
+fn run_stats(lang: Lang, json: bool) -> Result<()> {
+    let hist = pipeline::load_history();
+    let mut pages = 0usize;
+    let mut bubbles = 0usize;
+    let mut translated = 0usize;
+    let mut tm_hits = 0usize;
+    let mut shortened = 0usize;
+    let mut seconds = 0.0f64;
+    let mut chapters: Vec<String> = Vec::new();
+    let mut series: Vec<String> = Vec::new();
+    for r in &hist {
+        pages += r.pages;
+        bubbles += r.bubbles;
+        translated += r.translated;
+        tm_hits += r.tm_hits;
+        shortened += r.shortened;
+        seconds += r.duration_secs;
+        if !chapters.contains(&r.chapter) {
+            chapters.push(r.chapter.clone());
+        }
+        if !r.series.is_empty() && !series.contains(&r.series) {
+            series.push(r.series.clone());
+        }
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "runs": hist.len(), "chapters": chapters.len(), "series": series,
+                "pages": pages, "bubbles": bubbles, "translated": translated,
+                "tm_hits": tm_hits, "shortened": shortened, "total_seconds": seconds,
+                "history": hist,
+            }))?
+        );
+        return Ok(());
+    }
+    let fa = lang.is_fa();
+    println!(
+        "☁️  {}",
+        if fa {
+            "آمار کومو"
+        } else {
+            "KUMO Stats"
+        }
+    );
+    println!("  {}: {}", if fa { "اجراها" } else { "runs" }, hist.len());
+    println!(
+        "  {}: {}",
+        if fa { "فصل‌ها" } else { "chapters" },
+        chapters.len()
+    );
+    println!(
+        "  {}: {}",
+        if fa { "سری‌ها" } else { "series" },
+        series.len()
+    );
+    println!("  {}: {pages}", if fa { "صفحه‌ها" } else { "pages" });
+    println!("  {}: {bubbles}", if fa { "حباب‌ها" } else { "bubbles" });
+    println!(
+        "  {}: {translated}",
+        if fa {
+            "ترجمه با AI"
+        } else {
+            "AI translations"
+        }
+    );
+    println!(
+        "  {}: {tm_hits}",
+        if fa {
+            "استفاده از حافظه‌ی ترجمه"
+        } else {
+            "TM reuses"
+        }
+    );
+    println!(
+        "  {}: {shortened}",
+        if fa {
+            "خط‌های کوتاه‌شده"
+        } else {
+            "auto-shortened lines"
+        }
+    );
+    println!(
+        "  {}: {:.1}s",
+        if fa { "زمان کل" } else { "total time" },
+        seconds
+    );
+    Ok(())
 }
 
 fn load_cfg(cli: &Cli) -> Result<(Config, Lang)> {
@@ -258,6 +709,8 @@ fn run() -> Result<()> {
             force,
             no_end_page,
             annotations_only,
+            glossary,
+            series,
         } => {
             let (cfg, lang) = load_cfg(&cli)?;
             let opts = pipeline::TranslateOptions {
@@ -267,8 +720,43 @@ fn run() -> Result<()> {
                 force: *force,
                 no_end_page: *no_end_page,
                 annotations_only: *annotations_only,
+                glossary: glossary.clone(),
+                series: series.clone(),
             };
             pipeline::run_translate(&cfg, opts, lang)?;
+        }
+        Cmd::Series {
+            input,
+            output,
+            mock,
+            force,
+            no_end_page,
+            skip_existing,
+            glossary,
+        } => {
+            let (cfg, lang) = load_cfg(&cli)?;
+            let opts = pipeline::SeriesOptions {
+                input: input.clone(),
+                output: output.clone(),
+                mock: *mock,
+                force: *force,
+                no_end_page: *no_end_page,
+                skip_existing: *skip_existing,
+                glossary: glossary.clone(),
+            };
+            pipeline::run_series(&cfg, opts, lang)?;
+        }
+        Cmd::Glossary { file, cmd } => {
+            let (cfg, lang) = load_cfg(&cli)?;
+            run_glossary(&cfg, lang, file.clone(), cmd)?;
+        }
+        Cmd::Tm { cmd } => {
+            let (_, lang) = load_cfg(&cli)?;
+            run_tm(lang, cmd)?;
+        }
+        Cmd::Stats { json } => {
+            let (_, lang) = load_cfg(&cli)?;
+            run_stats(lang, *json)?;
         }
         Cmd::Demo { output } => {
             let (cfg, lang) = load_cfg(&cli)?;

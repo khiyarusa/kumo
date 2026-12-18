@@ -333,6 +333,8 @@ pub fn draw_plate(img: &mut RgbaImage, r: Rect, pad: f32) {
 pub struct RenderStats {
     pub bubbles: usize,
     pub min_font: f32,
+    /// Indices (into the passed bubble slice) of lines that overflowed even at minimum size.
+    pub overflow: Vec<usize>,
 }
 
 /// Render all translated bubbles onto a page image.
@@ -345,7 +347,8 @@ pub fn render_page(
     let (w, h) = (img.width(), img.height());
     let mut drawn = 0usize;
     let mut min_font = 999.0f32;
-    for b in bubbles {
+    let mut overflow: Vec<usize> = Vec::new();
+    for (bi, b) in bubbles.iter().enumerate() {
         if b.skip {
             continue;
         }
@@ -361,6 +364,10 @@ pub fn render_page(
         let bg = dominant_color(&img, rect);
         let bg_light = luma(bg) > 128.0;
         let (family, weight, line_factor, color, max_lines, shadow) = if plate {
+            // remove original lettering under the translucent glass plate so nothing ghosts through
+            if matches!(style, Style::Sfx | Style::Thought) {
+                clean_text_region(&mut img, rect);
+            }
             draw_plate(&mut img, rect, rect.w * 0.035 + 6.0);
             match style {
                 Style::Sfx => (FAMILY_DISPLAY, 400, 1.25, [224u8, 179, 255, 255], 3, false),
@@ -446,7 +453,7 @@ pub fn render_page(
             .clamp(20.0, 96.0)
             .min(rect.w * 0.5)
             .max(18.0);
-        let px = te.draw_fitted(
+        let (px, fits) = te.draw_fitted_checked(
             &mut img,
             t,
             inner,
@@ -460,6 +467,9 @@ pub fn render_page(
             shadow,
         );
         min_font = min_font.min(px);
+        if !fits {
+            overflow.push(bi);
+        }
         drawn += 1;
     }
     Ok((
@@ -467,6 +477,7 @@ pub fn render_page(
         RenderStats {
             bubbles: drawn,
             min_font: if drawn == 0 { 0.0 } else { min_font },
+            overflow,
         },
     ))
 }

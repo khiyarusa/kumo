@@ -3,231 +3,850 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>KUMO Studio</title>
 <style>
-@font-face{font-family:'Vazirmatn';src:url('/fonts/vazir.ttf') format('truetype');font-weight:100 900;font-display:swap;}
-:root{--bg:#060814;--panel:rgba(18,24,46,.82);--line:rgba(130,170,255,.18);--txt:#eef4ff;--muted:#9fb0d0;--cyan:#8fd3ff;--violet:#b69cff;--gold:#ffd166;--red:#ff7b7b;--green:#7ef0b2;}
+@font-face{font-family:'Vazirmatn';src:url('/fonts/vazir.ttf') format('truetype');font-weight:100 900;font-display:swap}
+@font-face{font-family:'Lalezar';src:url('/fonts/lalezar.ttf') format('truetype');font-display:swap}
+:root{
+  --bg:#05070f;--panel:rgba(16,21,40,.78);--panel2:rgba(9,13,28,.6);--line:rgba(132,170,255,.17);--line2:rgba(132,170,255,.3);
+  --txt:#eef4ff;--muted:#98a8c9;--dim:#6f7fa3;--cyan:#8fd3ff;--violet:#b69cff;--gold:#ffd166;--red:#ff8585;--green:#7ef0b2;--pink:#ff9ad5;
+  --radius:20px;--mono:ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace;
+}
 *{box-sizing:border-box}
-html,body{margin:0;min-height:100%;background:radial-gradient(1200px 700px at 75% -10%,rgba(84,70,220,.35),transparent 60%),radial-gradient(900px 600px at 10% 20%,rgba(30,140,255,.18),transparent 55%),var(--bg);color:var(--txt);font-family:'Vazirmatn',Tahoma,system-ui,sans-serif;}
-body{padding:24px 18px 60px;line-height:1.7}
-.wrap{max-width:1180px;margin:0 auto}
-header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:22px}
-.brand{display:flex;align-items:center;gap:14px}
-.logo{font-family:'Lalezar','Vazirmatn',sans-serif;font-size:44px;letter-spacing:3px;background:linear-gradient(180deg,#fff,#9fd9ff 60%,#7f8cff);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 22px rgba(100,170,255,.45));direction:ltr}
-.tag{color:var(--muted);font-size:14px}
-.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.pill{border:1px solid var(--line);background:rgba(12,18,38,.6);border-radius:999px;padding:7px 14px;font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:8px}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
+html{scroll-behavior:smooth}
+html,body{margin:0;min-height:100%}
+body{
+  background:
+    radial-gradient(1100px 680px at 82% -8%,rgba(96,74,235,.34),transparent 62%),
+    radial-gradient(900px 620px at 4% 20%,rgba(28,138,255,.17),transparent 58%),
+    radial-gradient(700px 520px at 50% 110%,rgba(255,140,110,.07),transparent 60%),
+    var(--bg);
+  color:var(--txt);font-family:'Vazirmatn',Tahoma,system-ui,-apple-system,sans-serif;line-height:1.7;
+  padding:0 16px 56px;-webkit-font-smoothing:antialiased;
+}
+::selection{background:rgba(120,160,255,.38)}
+.wrap{max-width:1220px;margin:0 auto}
+/* header */
+.top{position:sticky;top:0;z-index:30;margin:0 -16px 20px;padding:12px 22px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;
+  background:rgba(5,7,15,.72);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-bottom:1px solid rgba(130,170,255,.1)}
+.brand{display:flex;align-items:center;gap:14px;min-width:0}
+.logo{font-family:'Lalezar','Vazirmatn',sans-serif;font-size:40px;line-height:1;letter-spacing:2px;direction:ltr;background:linear-gradient(180deg,#fff 5%,#a9ddff 55%,#8a8cff);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 20px rgba(110,170,255,.4));padding-top:4px}
+.brand-txt{min-width:0}
+.brand-name{font-weight:800;font-size:15.5px;letter-spacing:.2px}
+.tag{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52vw}
+.controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pill{border:1px solid var(--line);background:rgba(11,16,34,.65);border-radius:999px;padding:5px 12px;font-size:12.5px;color:var(--muted);display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.pill b{color:var(--txt);font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green);flex:none}
 .dot.off{background:var(--red);box-shadow:0 0 10px var(--red)}
+/* buttons & inputs */
 button,select,input,textarea{font:inherit;color:var(--txt)}
-button{cursor:pointer;border:1px solid var(--line);background:rgba(28,38,74,.75);padding:9px 16px;border-radius:12px;transition:.18s}
-button:hover{background:rgba(48,66,128,.9);transform:translateY(-1px)}
-button.primary{background:linear-gradient(135deg,#4f7cff,#8a5cff);border-color:transparent;font-weight:700;box-shadow:0 8px 22px rgba(80,100,255,.28)}
-button.primary:hover{filter:brightness(1.08)}
-button.small{padding:6px 12px;font-size:13px}
-input[type=text],textarea{width:100%;background:rgba(6,10,24,.72);border:1px solid var(--line);border-radius:12px;padding:10px 13px;outline:none}
-input[type=text]:focus,textarea:focus{border-color:rgba(140,190,255,.55);box-shadow:0 0 0 3px rgba(110,150,255,.12)}
-textarea{min-height:76px;resize:vertical}
-label.fld{display:block;font-size:13px;color:var(--muted);margin:8px 0 5px}
+button{cursor:pointer;border:1px solid var(--line);background:rgba(28,38,74,.7);padding:8px 15px;border-radius:12px;transition:background .16s,border-color .16s,transform .16s,filter .16s;line-height:1.5}
+button:hover:not(:disabled){background:rgba(46,64,126,.88);border-color:var(--line2);transform:translateY(-1px)}
+button:active:not(:disabled){transform:translateY(0)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.primary{background:linear-gradient(135deg,#4c7dff,#8d5bff);border-color:transparent;font-weight:700;box-shadow:0 8px 24px rgba(78,100,255,.3)}
+button.primary:hover:not(:disabled){filter:brightness(1.09);background:linear-gradient(135deg,#4c7dff,#8d5bff)}
+button.danger{background:rgba(90,26,40,.55);border-color:rgba(255,120,140,.3);color:#ffd4d8}
+button.danger:hover:not(:disabled){background:rgba(120,32,50,.75)}
+button.ghost{background:transparent}
+button.small{padding:5px 11px;font-size:12.5px;border-radius:10px}
+button.icon{padding:6px 10px;font-size:13px}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+input[type=text],input[type=password],input[type=number],select,textarea{width:100%;background:rgba(5,9,22,.74);border:1px solid var(--line);border-radius:11px;padding:9px 12px;outline:none;transition:border-color .16s,box-shadow .16s}
+input:focus,select:focus,textarea:focus{border-color:rgba(140,195,255,.6);box-shadow:0 0 0 3px rgba(105,150,255,.14)}
+input::placeholder,textarea::placeholder{color:var(--dim)}
+select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 16px) 55%,calc(100% - 11px) 55%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-inline-end:30px}
+textarea{min-height:76px;resize:vertical;line-height:1.7}
+label.fld{display:block;font-size:12.5px;color:var(--muted);margin:9px 0 5px;font-weight:500}
 .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:18px 18px 16px;backdrop-filter:blur(14px);box-shadow:0 18px 50px rgba(0,0,0,.28);grid-column:span 12;position:relative;overflow:hidden}
-.card::before{content:"";position:absolute;inset:0 0 auto 0;height:1px;background:linear-gradient(90deg,transparent,rgba(150,200,255,.55),transparent)}
-.card h2{font-size:17px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
-.card h2 .em{font-size:19px}
-.span6{grid-column:span 6}
-.span4{grid-column:span 4}
-.span8{grid-column:span 8}
-@media(max-width:900px){.span6,.span4,.span8{grid-column:span 12}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px 18px 16px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 20px 55px rgba(0,0,0,.3);grid-column:span 12;position:relative;overflow:hidden;animation:rise .45s cubic-bezier(.2,.7,.2,1) both}
+.card::before{content:"";position:absolute;inset:0 0 auto 0;height:1px;background:linear-gradient(90deg,transparent,rgba(160,205,255,.6),transparent)}
+.card h2{font-size:16.5px;margin:0 0 12px;display:flex;align-items:center;gap:8px;font-weight:800;letter-spacing:.1px}
+.card h2 .em{font-size:19px;filter:drop-shadow(0 0 8px rgba(140,190,255,.35))}
+.card h2 .sub{font-size:12px;color:var(--dim);font-weight:400;margin-inline-start:auto}
+.hint{font-size:12.5px;color:var(--dim);line-height:1.8}
+.span4{grid-column:span 4}.span6{grid-column:span 6}.span8{grid-column:span 8}.span5{grid-column:span 5}.span7{grid-column:span 7}
+@media(max-width:960px){.span4,.span6,.span8,.span5,.span7{grid-column:span 12}.tag{max-width:70vw}}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* stats strip */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+@media(max-width:720px){.stats{grid-template-columns:repeat(2,1fr)}}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:16px;padding:12px 15px;display:flex;flex-direction:column;gap:1px}
+.stat .v{font-size:22px;font-weight:800;letter-spacing:.3px;background:linear-gradient(180deg,#fff,#b7d9ff);-webkit-background-clip:text;background-clip:text;color:transparent;direction:ltr;text-align:start;font-family:'Lalezar','Vazirmatn',sans-serif;font-weight:400}
+.stat .k{font-size:12px;color:var(--muted)}
+/* rows & layout */
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.row > .grow{flex:1;min-width:160px}
-.chk{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
-pre{margin:12px 0 0;background:rgba(3,6,16,.72);border:1px solid rgba(120,160,255,.13);border-radius:14px;padding:12px 14px;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;line-height:1.65;color:#cfe0ff}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13.5px}
-.kv b{color:var(--muted);font-weight:500}
+.row > .grow{flex:1;min-width:150px}
+.chk{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none;padding:4px 2px}
+.chk input{accent-color:#7d8cff;width:15px;height:15px;margin:0}
+.formgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+.formgrid .full{grid-column:1/-1}
+@media(max-width:640px){.formgrid{grid-template-columns:1fr}}
+.sec-title{font-size:12.5px;font-weight:700;color:var(--cyan);letter-spacing:.4px;text-transform:uppercase;margin:14px 0 2px;padding-top:10px;border-top:1px dashed rgba(130,170,255,.14)}
+.sec-title:first-child{border-top:0;padding-top:0;margin-top:0}
+pre{margin:12px 0 0;background:rgba(2,5,13,.78);border:1px solid rgba(120,160,255,.13);border-radius:14px;padding:12px 14px;max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-family:var(--mono);font-size:12.3px;line-height:1.68;color:#cfe0ff;direction:ltr;text-align:left}
+pre:empty::before{content:attr(data-empty);color:var(--dim)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:7px 14px;font-size:13.3px}
+.kv b{color:var(--muted);font-weight:500;white-space:nowrap}
 .kv span{word-break:break-all}
-.idea{padding:9px 11px;border:1px solid rgba(130,170,255,.12);border-radius:12px;background:rgba(8,12,26,.45);margin-top:8px;font-size:13.5px}
-.idea small{color:var(--muted);display:block}
-.msg{font-size:13px;color:var(--muted);margin-top:8px}
-.msg.err{color:var(--red)}
-footer{text-align:center;color:rgba(160,180,220,.55);font-size:12.5px;margin-top:26px}
+.msg{font-size:12.5px;color:var(--muted);margin-top:8px;min-height:18px}
+.msg.err{color:var(--red)}.msg.ok{color:var(--green)}
+/* status chips */
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px;font-size:12px;border:1px solid var(--line);background:rgba(10,14,30,.6);color:var(--muted);white-space:nowrap}
+.chip.run{color:#cfe3ff;border-color:rgba(120,170,255,.4);background:rgba(60,100,220,.22)}
+.chip.run::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--cyan);animation:pulse 1.1s ease-in-out infinite}
+.chip.done{color:#c9ffe3;border-color:rgba(110,240,170,.35);background:rgba(30,120,80,.2)}
+.chip.fail{color:#ffd4d8;border-color:rgba(255,125,145,.38);background:rgba(130,34,52,.24)}
+.chip.cancel{color:#ffe2bd;border-color:rgba(255,200,120,.35);background:rgba(120,84,20,.2)}
+.card h2 .sub.chip{display:inline-flex;font-size:12px}
+.card h2 .sub.chip.run{color:#cfe3ff}.card h2 .sub.chip.done{color:#c9ffe3}.card h2 .sub.chip.cancel{color:#ffe2bd}.card h2 .sub.chip.fail{color:#ffd4d8}
+@keyframes pulse{0%,100%{opacity:.35;transform:scale(.8)}50%{opacity:1;transform:scale(1)}}
+/* jobs */
+.jobs-list{display:flex;flex-direction:column;gap:8px;max-height:330px;overflow:auto}
+.job{display:flex;align-items:center;gap:9px;padding:8px 10px;border:1px solid rgba(130,170,255,.12);border-radius:12px;background:rgba(7,11,25,.5);font-size:13px}
+.job .jlabel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:start}
+.job .jtime{color:var(--dim);font-size:11.5px;direction:ltr}
+.empty{border:1px dashed rgba(130,170,255,.18);border-radius:14px;padding:16px;text-align:center;color:var(--dim);font-size:13px}
+/* preview */
+.result{margin-top:14px;border-top:1px dashed rgba(130,170,255,.16);padding-top:12px}
+.result-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
+.result-head .t{font-size:13px;font-weight:700;color:var(--cyan)}
+.file-links{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.file-link{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:11px;border:1px solid var(--line2);background:linear-gradient(135deg,rgba(46,68,140,.55),rgba(44,32,96,.55));color:var(--txt);text-decoration:none;font-size:12.5px;transition:transform .15s,filter .15s;direction:ltr}
+.file-link:hover{transform:translateY(-1px);filter:brightness(1.15)}
+.file-link small{color:var(--muted)}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;margin-top:12px;max-height:420px;overflow:auto;padding-inline-end:2px}
+.thumb{display:block;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#02040b;aspect-ratio:3/4.4;transition:transform .16s,border-color .16s}
+.thumb:hover{transform:translateY(-2px);border-color:var(--line2)}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+/* glossary */
+.gl-table{display:flex;flex-direction:column;gap:8px;max-height:300px;overflow:auto;padding-inline-end:2px}
+.gl-row{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center}
+@media(max-width:640px){.gl-row{grid-template-columns:1fr auto}.gl-row .g-dst{grid-column:1/2}}
+.gl-row .g-dst{direction:rtl;text-align:right}
+.gl-row .g-src{direction:ltr;text-align:left}
+/* ideas */
+.idea{padding:9px 11px;border:1px solid rgba(130,170,255,.12);border-radius:12px;background:rgba(8,12,26,.45);margin-top:7px;font-size:13px;display:flex;gap:10px;align-items:flex-start}
+.idea .num{font-family:'Lalezar',sans-serif;color:var(--cyan);font-size:15px;min-width:20px;direction:ltr;line-height:1.5}
+.idea .body{min-width:0;flex:1}
+.idea .title{word-break:break-word}
+.idea small{color:var(--dim);display:block;font-size:11.5px;direction:ltr;text-align:start;margin-top:1px}
+.idea .score{font-size:11.5px;color:var(--gold);border:1px solid rgba(255,209,102,.25);border-radius:999px;padding:0 8px;white-space:nowrap}
+footer{text-align:center;color:rgba(150,170,215,.5);font-size:12px;margin-top:28px}
+.toast{position:fixed;inset-inline:0;bottom:22px;display:flex;justify-content:center;pointer-events:none;z-index:60}
+.toast .inner{background:rgba(18,26,52,.96);border:1px solid var(--line2);border-radius:999px;padding:8px 18px;font-size:13px;box-shadow:0 12px 30px rgba(0,0,0,.45);opacity:0;transform:translateY(8px);transition:all .22s}
+.toast.show .inner{opacity:1;transform:none}
+/* scrollbars */
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:rgba(130,165,255,.22);border-radius:99px}
+::-webkit-scrollbar-track{background:transparent}
 </style>
 </head>
 <body>
-<div class="wrap">
-<header>
+<header class="top">
   <div class="brand">
     <div class="logo">KUMO</div>
-    <div><div style="font-weight:800;font-size:16px" data-i18n="app_name">KUMO Studio</div><div class="tag" data-i18n="tagline">AI-powered manga & manhwa translation studio</div></div>
+    <div class="brand-txt">
+      <div class="brand-name" data-i18n="app_name">KUMO Studio</div>
+      <div class="tag" data-i18n="tagline">AI-powered manga &amp; manhwa translation studio</div>
+    </div>
   </div>
   <div class="controls">
+    <span class="pill"><span id="verPill">v0.2</span></span>
     <span class="pill"><span id="apiDot" class="dot off"></span><span id="apiPill">AI API</span></span>
-    <button id="langBtn" class="small" onclick="toggleLang()">فارسی</button>
+    <button id="langBtn" class="small" type="button">فارسی</button>
+    <button id="refreshBtn" class="icon" type="button" title="Refresh" aria-label="Refresh">↻</button>
   </div>
 </header>
 
-<div class="grid">
-  <section class="card span4">
-    <h2><span class="em">☁️</span><span data-i18n="status_title">Status</span></h2>
-    <div class="kv">
-      <b data-i18n="status_model">Model</b><span id="sModel">—</span>
-      <b data-i18n="status_vision">Vision model</b><span id="sVision">—</span>
-      <b data-i18n="status_base">Base URL</b><span id="sBase">—</span>
-      <b data-i18n="status_key">API key</b><span id="sKey">—</span>
-      <b data-i18n="status_target">Target language</b><span id="sTarget">—</span>
-      <b data-i18n="status_config">Config file</b><span id="sCfg">—</span>
-    </div>
-    <div class="row" style="margin-top:14px"><button class="small" onclick="loadStatus()" data-i18n="refresh">Refresh</button></div>
-  </section>
+<div class="wrap">
+  <div class="stats" id="statsBar">
+    <div class="stat"><span class="v" id="stRuns">0</span><span class="k" data-i18n="stat_runs">Chapters translated</span></div>
+    <div class="stat"><span class="v" id="stPages">0</span><span class="k" data-i18n="stat_pages">Pages typeset</span></div>
+    <div class="stat"><span class="v" id="stBubbles">0</span><span class="k" data-i18n="stat_bubbles">Bubbles rendered</span></div>
+    <div class="stat"><span class="v" id="stTm">0</span><span class="k" data-i18n="stat_tm">Memory reuses</span></div>
+  </div>
 
-  <section class="card span8">
-    <h2><span class="em">📖</span><span data-i18n="tr_title">Translate a chapter</span></h2>
-    <label class="fld" data-i18n="tr_input">Input folder / CBZ / image path (local path on this machine)</label>
-    <input id="trInput" type="text" placeholder="/path/to/chapter-folder">
-    <label class="fld" data-i18n="tr_output">Output folder (optional)</label>
-    <input id="trOutput" type="text" placeholder="">
-    <div class="row" style="margin-top:10px">
-      <label class="chk"><input id="trMock" type="checkbox"> <span data-i18n="tr_mock">Mock offline mode</span></label>
-      <label class="chk"><input id="trForce" type="checkbox"> <span data-i18n="tr_force">Force re-read cache</span></label>
-      <label class="chk"><input id="trNoEnd" type="checkbox"> <span data-i18n="tr_noend">No end page</span></label>
-      <span class="grow"></span>
-      <button class="primary" onclick="startJob('translate')" data-i18n="tr_start">Start translation</button>
-    </div>
-    <pre id="trLog" data-i18n="log_placeholder">Job log will appear here…</pre>
-  </section>
+  <div class="grid">
+    <!-- Translate -->
+    <section class="card span8" aria-labelledby="h-translate">
+      <h2 id="h-translate"><span class="em">📖</span><span data-i18n="tr_title">Translate a chapter</span><span class="sub" id="trStatus"></span></h2>
+      <div class="formgrid">
+        <div>
+          <label class="fld" for="trInput" data-i18n="tr_input">Input folder / CBZ / image path</label>
+          <input id="trInput" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="tr_input_ph" placeholder="/path/to/chapter-folder or chapter.cbz">
+        </div>
+        <div>
+          <label class="fld" for="trOutput" data-i18n="tr_output">Output folder (optional)</label>
+          <input id="trOutput" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="tr_output_ph" placeholder="default: &lt;name&gt;-kumo next to the input">
+        </div>
+        <div class="full">
+          <label class="fld" for="trGlossary" data-i18n="tr_glossary">Series glossary (optional)</label>
+          <input id="trGlossary" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="tr_glossary_ph" placeholder="auto-discovers glossary.toml next to the chapter">
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label class="chk"><input id="trMock" type="checkbox"> <span data-i18n="tr_mock">Mock offline mode</span></label>
+        <label class="chk"><input id="trForce" type="checkbox"> <span data-i18n="tr_force">Ignore cache</span></label>
+        <label class="chk"><input id="trNoEnd" type="checkbox"> <span data-i18n="tr_noend">No end page</span></label>
+        <span class="grow"></span>
+        <button id="trCancel" class="danger small" type="button" hidden data-i18n="tr_cancel">Cancel job</button>
+        <button id="trStart" class="primary" type="button" data-i18n="tr_start">Start translation</button>
+      </div>
+      <pre id="trLog" data-empty="Job log will appear here…" aria-live="polite"></pre>
+      <div id="trResult" class="result" hidden>
+        <div class="result-head">
+          <span class="t" data-i18n="res_title">Rendered chapter</span>
+          <span class="hint" id="resOut" dir="ltr" style="direction:ltr"></span>
+        </div>
+        <div class="file-links" id="resFiles"></div>
+        <div class="thumbs" id="resThumbs"></div>
+      </div>
+    </section>
 
-  <section class="card span6">
-    <h2><span class="em">🩺</span><span data-i18n="doc_title">Doctor & AI debugging</span></h2>
-    <div class="row">
-      <button onclick="runDoctor(false)" data-i18n="doc_run">Run diagnostics</button>
-      <button onclick="runDoctor(true)" data-i18n="doc_ai">Run with AI diagnosis</button>
-    </div>
-    <pre id="docOut" data-i18n="doc_placeholder">Diagnostics output…</pre>
-  </section>
+    <!-- Status -->
+    <section class="card span4" aria-labelledby="h-status">
+      <h2 id="h-status"><span class="em">☁️</span><span data-i18n="status_title">Status</span></h2>
+      <div class="kv">
+        <b data-i18n="status_model">Model</b><span id="vModel" dir="ltr">—</span>
+        <b data-i18n="status_vision">Vision model</b><span id="vVision" dir="ltr">—</span>
+        <b data-i18n="status_base">Base URL</b><span id="vBase" dir="ltr">—</span>
+        <b data-i18n="status_key">API key</b><span id="vKey">—</span>
+        <b data-i18n="status_target">Target language</b><span id="vTarget">—</span>
+        <b data-i18n="status_workspace">Dream workspace</b><span id="vWs" dir="ltr">—</span>
+        <b data-i18n="status_config">Config file</b><span id="vCfg" dir="ltr">—</span>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="small" id="editSetBtn" type="button" data-i18n="btn_edit_settings">Edit settings</button>
+        <button class="small" id="runDocBtn" type="button" data-i18n="doc_run">Run diagnostics</button>
+      </div>
+      <p class="hint" style="margin:10px 0 0" data-i18n="status_hint">Everything runs locally on this machine. Keys are stored only in your config file and are never shown back in full.</p>
+    </section>
 
-  <section class="card span6">
-    <h2><span class="em">🧠</span><span data-i18n="ask_title">Ask KUMO AI</span></h2>
-    <textarea id="askInput" data-i18n-placeholder="ask_ph" placeholder="Ask about translation style, a bug, an error log, or an idea…"></textarea>
-    <div class="row" style="margin-top:10px"><span class="grow"></span><button class="primary" onclick="askAi()" data-i18n="ask_btn">Ask</button></div>
-    <pre id="askOut" data-i18n="ask_placeholder">The AI reply will appear here…</pre>
-  </section>
+    <!-- Jobs -->
+    <section class="card span4" aria-labelledby="h-jobs">
+      <h2 id="h-jobs"><span class="em">🗂️</span><span data-i18n="jobs_title">Jobs</span><span class="sub" id="jobsCount"></span></h2>
+      <div class="jobs-list" id="jobsList"><div class="empty" data-i18n="jobs_empty">No jobs in this session yet.</div></div>
+      <pre id="jobsLog" data-empty="Select a job to see its log…" aria-live="polite" style="max-height:180px"></pre>
+    </section>
 
-  <section class="card span12">
-    <h2><span class="em">🌙</span><span data-i18n="dream_title">Dream mode — ideas & overnight tasks</span></h2>
-    <div class="row">
-      <div class="grow"><input id="pinInput" type="text" data-i18n-placeholder="pin_ph" placeholder="Pin an idea for the next dream night…"></div>
-      <button onclick="pinIdea()" data-i18n="pin_btn">Pin</button>
-      <button onclick="loadIdeas()" data-i18n="ideas_refresh">Refresh ideas</button>
-      <label class="chk"><input id="dreamDry" type="checkbox" checked> <span data-i18n="dream_dry">Dry run</span></label>
-      <button class="primary" onclick="startJob('dream')" data-i18n="dream_start">Start dream</button>
-      <button onclick="loadReport()" data-i18n="report_btn">Latest report</button>
-    </div>
-    <div id="ideasList" class="msg" data-i18n="ideas_empty">No ideas loaded yet.</div>
-    <pre id="dreamLog" data-i18n="dream_log_placeholder">Dream log will appear here…</pre>
-    <pre id="reportOut" data-i18n="report_placeholder">Morning report will appear here…</pre>
-  </section>
+    <!-- Settings -->
+    <section class="card span8" id="settingsCard" aria-labelledby="h-settings">
+      <h2 id="h-settings"><span class="em">⚙️</span><span data-i18n="set_title">Settings</span><span class="sub" data-i18n="set_hint">saved to config.toml</span></h2>
+      <div class="formgrid">
+        <div class="sec-title full" data-i18n="set_ai">AI connection</div>
+        <div>
+          <label class="fld" for="sBaseUrl" data-i18n="set_base">API base URL (OpenAI-compatible)</label>
+          <input id="sBaseUrl" type="text" dir="ltr" spellcheck="false" autocomplete="off">
+        </div>
+        <div>
+          <label class="fld" for="sKey" data-i18n="set_key">API key</label>
+          <input id="sKey" type="password" dir="ltr" autocomplete="new-password" data-i18n-placeholder="set_key_ph" placeholder="leave blank to keep the current key">
+        </div>
+        <div>
+          <label class="fld" for="sModel" data-i18n="set_model">Chat model</label>
+          <input id="sModel" type="text" dir="ltr" spellcheck="false" autocomplete="off">
+        </div>
+        <div>
+          <label class="fld" for="sVision" data-i18n="set_vision">Vision model (reads bubbles)</label>
+          <input id="sVision" type="text" dir="ltr" spellcheck="false" autocomplete="off">
+        </div>
+        <div>
+          <label class="fld" for="sTemp" data-i18n="set_temp">Temperature</label>
+          <input id="sTemp" type="number" min="0" max="1.5" step="0.05" dir="ltr">
+        </div>
+        <div>
+          <label class="fld" for="sMaxTok" data-i18n="set_maxtok">Max tokens</label>
+          <input id="sMaxTok" type="number" min="256" max="65536" step="256" dir="ltr">
+        </div>
+        <div>
+          <label class="fld" for="sTimeout" data-i18n="set_timeout">Request timeout (seconds)</label>
+          <input id="sTimeout" type="number" min="10" max="1200" step="10" dir="ltr">
+        </div>
+        <div>
+          <label class="fld" for="sVisSide" data-i18n="set_viside">Vision image max side (px)</label>
+          <input id="sVisSide" type="number" min="480" max="2400" step="20" dir="ltr">
+        </div>
+
+        <div class="sec-title full" data-i18n="set_trans">Translation</div>
+        <div>
+          <label class="fld" for="sTarget" data-i18n="set_target">Target language</label>
+          <select id="sTarget">
+            <option value="fa">فارسی (Persian)</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <div>
+          <label class="fld" for="sTone" data-i18n="set_tone">Tone</label>
+          <select id="sTone">
+            <option value="colloquial" data-i18n="set_tone_colloquial">Colloquial (natural scanlation)</option>
+            <option value="formal" data-i18n="set_tone_formal">Formal / literary</option>
+          </select>
+        </div>
+        <div class="full row" style="gap:18px;margin-top:8px">
+          <label class="chk"><input id="sReview" type="checkbox"> <span data-i18n="set_review">AI review pass (polish every chapter)</span></label>
+          <label class="chk"><input id="sAutoShorten" type="checkbox"> <span data-i18n="set_autoshorten">Auto-shorten overflowing bubbles</span></label>
+        </div>
+        <div class="full">
+          <label class="fld" for="sRules" data-i18n="set_rules">Extra series style rules (one per line)</label>
+          <textarea id="sRules" dir="ltr" spellcheck="false"></textarea>
+        </div>
+
+        <div class="sec-title full" data-i18n="set_render">Render &amp; branding</div>
+        <div>
+          <label class="fld" for="sQuality" data-i18n="set_quality">JPEG quality (40–100)</label>
+          <input id="sQuality" type="number" min="40" max="100" step="1" dir="ltr">
+        </div>
+        <div>
+          <label class="fld" for="sMaxWidth" data-i18n="set_maxwidth">Max PDF page width (pt)</label>
+          <input id="sMaxWidth" type="number" min="400" max="4000" step="50" dir="ltr">
+        </div>
+        <div>
+          <label class="fld" for="sTeam" data-i18n="set_team">Team name</label>
+          <input id="sTeam" type="text" autocomplete="off">
+        </div>
+        <div>
+          <label class="fld" for="sChannel" data-i18n="set_channel">Channel handle</label>
+          <input id="sChannel" type="text" dir="ltr" autocomplete="off">
+        </div>
+        <div>
+          <label class="fld" for="sCreator" data-i18n="set_creator">Creator handle</label>
+          <input id="sCreator" type="text" dir="ltr" autocomplete="off">
+        </div>
+        <div>
+          <label class="fld" for="sEndTitle" data-i18n="set_endtitle">End-page title</label>
+          <input id="sEndTitle" type="text" autocomplete="off">
+        </div>
+        <div>
+          <label class="fld" for="sEndImage" data-i18n="set_endimage">Custom end-page image (optional path)</label>
+          <input id="sEndImage" type="text" dir="ltr" spellcheck="false" autocomplete="off">
+        </div>
+        <div>
+          <label class="fld" for="sEndNote" data-i18n="set_endnote">End-page note</label>
+          <input id="sEndNote" type="text" autocomplete="off">
+        </div>
+        <div class="full">
+          <label class="chk"><input id="sEndPage" type="checkbox"> <span data-i18n="set_endpage">Append the KUMO end page</span></label>
+        </div>
+
+        <div class="sec-title full" data-i18n="set_dream">Dream mode</div>
+        <div>
+          <label class="fld" for="sWorkspace" data-i18n="set_workspace">Workspace folder (TODO / IDEAS / NOTES)</label>
+          <input id="sWorkspace" type="text" dir="ltr" spellcheck="false" autocomplete="off" data-i18n-placeholder="set_workspace_ph" placeholder="empty = current folder">
+        </div>
+        <div>
+          <label class="fld" for="sAgent" data-i18n="set_agent">External agent command (optional)</label>
+          <input id="sAgent" type="text" dir="ltr" spellcheck="false" autocomplete="off" placeholder="claude -p {prompt_file}  /  codex exec {prompt_file}">
+        </div>
+        <div>
+          <label class="fld" for="sMaxTasks" data-i18n="set_maxtasks">Max tasks per night</label>
+          <input id="sMaxTasks" type="number" min="1" max="12" step="1" dir="ltr">
+        </div>
+        <div>
+          <label class="fld" for="sRunMin" data-i18n="set_runmin">Minutes per task</label>
+          <input id="sRunMin" type="number" min="1" max="720" step="1" dir="ltr">
+        </div>
+        <div class="full">
+          <label class="chk"><input id="sAiPicker" type="checkbox"> <span data-i18n="set_aipicker">Let AI pick and spec tonight's tasks</span></label>
+        </div>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button id="saveSetBtn" class="primary" type="button" data-i18n="set_save">Save settings</button>
+        <button id="resetSetBtn" class="small ghost" type="button" data-i18n="set_reset">Reset form</button>
+        <span id="setMsg" class="msg" aria-live="polite"></span>
+      </div>
+    </section>
+
+    <!-- Doctor -->
+    <section class="card span6" aria-labelledby="h-doc">
+      <h2 id="h-doc"><span class="em">🩺</span><span data-i18n="doc_title">Doctor &amp; AI debugging</span></h2>
+      <div class="row">
+        <button id="docRun" type="button" data-i18n="doc_run">Run diagnostics</button>
+        <button id="docAi" class="primary" type="button" data-i18n="doc_ai">Run with AI diagnosis</button>
+      </div>
+      <pre id="docOut" data-empty="Diagnostics output…" aria-live="polite"></pre>
+    </section>
+
+    <!-- Ask -->
+    <section class="card span6" aria-labelledby="h-ask">
+      <h2 id="h-ask"><span class="em">🧠</span><span data-i18n="ask_title">Ask KUMO AI</span></h2>
+      <label class="fld" for="askInput" style="margin-top:0" data-i18n="ask_label">Your question or error log</label>
+      <textarea id="askInput" dir="auto" data-i18n-placeholder="ask_ph" placeholder="Ask about translation style, a bug, an error log, or an idea…"></textarea>
+      <div class="row" style="margin-top:10px"><span class="grow"></span><button id="askBtn" class="primary" type="button" data-i18n="ask_btn">Ask</button></div>
+      <pre id="askOut" data-empty="The AI reply will appear here…" aria-live="polite"></pre>
+    </section>
+
+    <!-- Glossary -->
+    <section class="card span12" aria-labelledby="h-gl">
+      <h2 id="h-gl"><span class="em">📚</span><span data-i18n="gl_title">Global glossary</span><span class="sub" data-i18n="gl_sub">used in every translation</span></h2>
+      <p class="hint" style="margin:0 0 10px" data-i18n="gl_hint">Names, places and skills that must always be translated the same way. For a specific series, put a glossary.toml next to the chapters — KUMO loads it automatically (kumo glossary --help).</p>
+      <div class="gl-table" id="glTable"></div>
+      <div class="row" style="margin-top:10px">
+        <button id="glAdd" class="small" type="button" data-i18n="gl_add">+ Add term</button>
+        <span class="grow"></span>
+        <span id="glMsg" class="msg" style="margin:0" aria-live="polite"></span>
+        <button id="glSave" class="primary" type="button" data-i18n="gl_save">Save glossary</button>
+      </div>
+    </section>
+
+    <!-- Dream -->
+    <section class="card span12" aria-labelledby="h-dream">
+      <h2 id="h-dream"><span class="em">🌙</span><span data-i18n="dream_title">Dream mode — leftover tokens while you sleep</span><span class="sub" id="dreamStatus"></span></h2>
+      <div class="row">
+        <div class="grow"><input id="pinInput" type="text" autocomplete="off" data-i18n-placeholder="pin_ph" placeholder="Pin an idea for the next dream night…"></div>
+        <button id="pinBtn" type="button" data-i18n="pin_btn">Pin</button>
+        <button id="ideasBtn" type="button" data-i18n="ideas_refresh">Refresh ideas</button>
+        <label class="chk"><input id="dreamDry" type="checkbox" checked> <span data-i18n="dream_dry">Dry run</span></label>
+        <label class="chk" style="gap:6px"><span data-i18n="dream_max_label">tasks</span><input id="dreamMax" type="number" min="1" max="12" value="4" style="width:62px;padding:5px 8px" dir="ltr"></label>
+        <button id="dreamCancel" class="danger small" type="button" hidden data-i18n="dream_cancel">Cancel dream</button>
+        <button id="dreamStart" class="primary" type="button" data-i18n="dream_start">Start dream</button>
+        <button id="reportBtn" type="button" data-i18n="report_btn">Latest report</button>
+      </div>
+      <p class="hint" style="margin:8px 0 0" data-i18n="dream_hint">Dream mines TODO / IDEAS / NOTES files, source-code TODOs and your pin queue, builds a SPEC.md + PROMPT.md for each task, and optionally runs an external coding agent with a timeout and local git checkpoints. It never pushes, publishes, spends money or reads secrets.</p>
+      <div class="formgrid" style="margin-top:12px">
+        <div>
+          <div class="hint" style="margin-bottom:6px"><b style="color:var(--cyan)" data-i18n="ideas_title">Ranked ideas</b></div>
+          <div id="ideasList"><div class="empty" data-i18n="ideas_empty">No ideas loaded yet.</div></div>
+        </div>
+        <div>
+          <div class="fld" style="margin-top:0" data-i18n="dream_log_label">Dream log</div>
+          <pre id="dreamLog" data-empty="Dream log will appear here…" aria-live="polite"></pre>
+          <div class="fld" data-i18n="report_label">Morning report</div>
+          <pre id="reportOut" data-empty="Morning report will appear here…" aria-live="polite"></pre>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer>KUMO Studio <span id="footVer"></span> • Rust • <span data-i18n="footer">runs locally, your keys stay on this machine</span></footer>
 </div>
-<footer>KUMO Studio • Rust • <span data-i18n="footer">runs locally, your keys stay on this machine</span></footer>
-</div>
+<div class="toast" id="toast"><div class="inner" id="toastInner"></div></div>
+
 <script>
 const I18N = {
- en: { app_name:"KUMO Studio", tagline:"AI-powered manga & manhwa translation studio", status_title:"Status", status_model:"Model", status_vision:"Vision model", status_base:"Base URL", status_key:"API key", status_target:"Target language", status_config:"Config file", refresh:"Refresh",
-  tr_title:"Translate a chapter", tr_input:"Input folder / CBZ / image path (local path on this machine)", tr_output:"Output folder (optional)", tr_mock:"Mock offline mode", tr_force:"Force re-read cache", tr_noend:"No end page", tr_start:"Start translation", log_placeholder:"Job log will appear here…",
-  doc_title:"Doctor & AI debugging", doc_run:"Run diagnostics", doc_ai:"Run with AI diagnosis", doc_placeholder:"Diagnostics output…", ask_title:"Ask KUMO AI", ask_ph:"Ask about translation style, a bug, an error log, or an idea…", ask_btn:"Ask", ask_placeholder:"The AI reply will appear here…",
-  dream_title:"Dream mode — ideas & overnight tasks", pin_ph:"Pin an idea for the next dream night…", pin_btn:"Pin", ideas_refresh:"Refresh ideas", dream_dry:"Dry run", dream_start:"Start dream", report_btn:"Latest report", ideas_empty:"No ideas loaded yet.", dream_log_placeholder:"Dream log will appear here…", report_placeholder:"Morning report will appear here…",
-  footer:"runs locally, your keys stay on this machine", api_label:"AI API", copy:"Copy", copied:"Copied" },
- fa: { app_name:"استودیوی کومو", tagline:"استودیوی ترجمه‌ی مانهوا و مانگا با هوش مصنوعی", status_title:"وضعیت", status_model:"مدل", status_vision:"مدل بینایی", status_base:"آدرس API", status_key:"کلید API", status_target:"زبان مقصد", status_config:"فایل تنظیمات", refresh:"بروزرسانی",
-  tr_title:"ترجمه‌ی یک فصل", tr_input:"مسیر پوشه / فایل CBZ / تصویر (مسیر محلی روی همین سیستم)", tr_output:"پوشه‌ی خروجی (اختیاری)", tr_mock:"حالت آزمایشی آفلاین", tr_force:"خواندن مجدد از کش نکن", tr_noend:"بدون صفحه‌ی پایان", tr_start:"شروع ترجمه", log_placeholder:"لاگ کار اینجا نمایش داده می‌شود…",
-  doc_title:"دکتر و عیب‌یابی با هوش مصنوعی", doc_run:"اجرای بررسی", doc_ai:"بررسی با عیب‌یابی هوش مصنوعی", doc_placeholder:"خروجی بررسی…", ask_title:"از هوش مصنوعی کومو بپرس", ask_ph:"درباره‌ی لحن ترجمه، یک باگ، لاگ خطا یا یک ایده بپرس…", ask_btn:"بپرس", ask_placeholder:"پاسخ هوش مصنوعی اینجا نمایش داده می‌شود…",
-  dream_title:"حالت رویا — ایده‌ها و تسک‌های شبانه", pin_ph:"یک ایده برای شب بعدی پین کن…", pin_btn:"پین", ideas_refresh:"بروزرسانی ایده‌ها", dream_dry:"اجرای آزمایشی", dream_start:"شروع رویا", report_btn:"آخرین گزارش", ideas_empty:"هنوز ایده‌ای بارگذاری نشده.", dream_log_placeholder:"لاگ رویا اینجا نمایش داده می‌شود…", report_placeholder:"گزارش صبحگاهی اینجا نمایش داده می‌شود…",
-  footer:"کاملاً محلی اجرا می‌شود؛ کلیدهایت روی همین سیستم می‌مانند", api_label:"API هوش مصنوعی" }
-};
+en: {
+  app_name:"KUMO Studio", tagline:"AI-powered manga & manhwa translation studio", refresh:"Refresh", api_label:"AI API",
+  stat_runs:"Chapters translated", stat_pages:"Pages typeset", stat_bubbles:"Bubbles rendered", stat_tm:"Translation-memory reuses",
+  status_title:"Status", status_model:"Model", status_vision:"Vision model", status_base:"Base URL", status_key:"API key", status_target:"Target language", status_workspace:"Dream workspace", status_config:"Config file", btn_edit_settings:"Edit settings", status_notset:"not set",
+  status_hint:"Everything runs locally on this machine. Keys are stored only in your config file and are never shown back in full.",
+  tr_title:"Translate a chapter", tr_input:"Input folder / CBZ / image path", tr_input_ph:"/path/to/chapter-folder or chapter.cbz", tr_output:"Output folder (optional)", tr_output_ph:"default: <name>-kumo next to the input", tr_glossary:"Series glossary (optional)", tr_glossary_ph:"auto-discovers glossary.toml next to the chapter",
+  tr_mock:"Mock offline mode", tr_force:"Ignore cache", tr_noend:"No end page", tr_start:"Start translation", tr_cancel:"Cancel job",
+  res_title:"Rendered chapter", res_pages:"pages",
+  jobs_title:"Jobs", jobs_empty:"No jobs in this session yet.", jobs_view:"Log", jobs_cancel:"Cancel", jobs_running:"running", jobs_done:"done", jobs_failed:"failed", jobs_cancelled:"cancelled", jobs_log_empty:"Select a job to see its log…",
+  set_title:"Settings", set_hint:"saved to config.toml", set_ai:"AI connection", set_base:"API base URL (OpenAI-compatible)", set_key:"API key", set_key_ph:"leave blank to keep the current key", set_model:"Chat model", set_vision:"Vision model (reads bubbles)", set_temp:"Temperature", set_maxtok:"Max tokens", set_timeout:"Request timeout (seconds)", set_viside:"Vision image max side (px)",
+  set_trans:"Translation", set_target:"Target language", set_tone:"Tone", set_tone_colloquial:"Colloquial (natural scanlation)", set_tone_formal:"Formal / literary", set_review:"AI review pass (polish every chapter)", set_autoshorten:"Auto-shorten overflowing bubbles", set_rules:"Extra series style rules (one per line)",
+  set_render:"Render & branding", set_quality:"JPEG quality (40–100)", set_maxwidth:"Max PDF page width (pt)", set_team:"Team name", set_channel:"Channel handle", set_creator:"Creator handle", set_endtitle:"End-page title", set_endimage:"Custom end-page image (optional path)", set_endnote:"End-page note", set_endpage:"Append the KUMO end page",
+  set_dream:"Dream mode", set_workspace:"Workspace folder (TODO / IDEAS / NOTES)", set_workspace_ph:"empty = current folder", set_agent:"External agent command (optional)", set_maxtasks:"Max tasks per night", set_runmin:"Minutes per task", set_aipicker:"Let AI pick and spec tonight's tasks",
+  set_save:"Save settings", set_reset:"Reset form", set_saved:"Settings saved ✓", set_saving:"Saving…", set_failed:"Could not save",
+  doc_title:"Doctor & AI debugging", doc_run:"Run diagnostics", doc_ai:"Run with AI diagnosis", doc_thinking:"Diagnosing…",
+  ask_title:"Ask KUMO AI", ask_label:"Your question or error log", ask_ph:"Ask about translation style, a bug, an error log, or an idea…", ask_btn:"Ask", ask_thinking:"Thinking…",
+  gl_title:"Global glossary", gl_sub:"used in every translation", gl_hint:"Names, places and skills that must always be translated the same way. For a specific series, put a glossary.toml next to the chapters — KUMO loads it automatically (kumo glossary --help).", gl_source:"Source term", gl_target:"Persian", gl_add:"+ Add term", gl_save:"Save glossary", gl_saved:"Glossary saved ✓", gl_empty:"No terms yet — add names, places or skills you want KUMO to keep consistent.",
+  dream_title:"Dream mode — leftover tokens while you sleep", dream_hint:"Dream mines TODO / IDEAS / NOTES files, source-code TODOs and your pin queue, builds a SPEC.md + PROMPT.md for each task, and optionally runs an external coding agent with a timeout and local git checkpoints. It never pushes, publishes, spends money or reads secrets.",
+  pin_ph:"Pin an idea for the next dream night…", pin_btn:"Pin", ideas_refresh:"Refresh ideas", dream_dry:"Dry run", dream_max_label:"tasks", dream_start:"Start dream", dream_cancel:"Cancel dream", report_btn:"Latest report",
+  ideas_title:"Ranked ideas", ideas_empty:"No ideas loaded yet.", dream_log_label:"Dream log", report_label:"Morning report",
+  footer:"runs locally, your keys stay on this machine", api_label_on:"AI API", api_label_off:"AI API · no key",
+  copied:"Copied", job_started:"Job started", err_prefix:"Error: "
+},
+fa: {
+  app_name:"استودیوی کومو", tagline:"استودیوی ترجمه‌ی مانگا و مانهوا با هوش مصنوعی", refresh:"بروزرسانی", api_label:"API هوش مصنوعی",
+  stat_runs:"فصل ترجمه‌شده", stat_pages:"صفحه‌ی صفحه‌آرایی‌شده", stat_bubbles:"حباب رندر‌شده", stat_tm:"استفاده از حافظه‌ی ترجمه",
+  status_title:"وضعیت", status_model:"مدل", status_vision:"مدل بینایی", status_base:"آدرس API", status_key:"کلید API", status_target:"زبان مقصد", status_workspace:"پوشه‌ی رویا", status_config:"فایل تنظیمات", btn_edit_settings:"ویرایش تنظیمات", status_notset:"تنظیم نشده",
+  status_hint:"همه‌چیز کاملاً محلی روی همین سیستم اجرا می‌شود. کلیدها فقط در فایل تنظیمات تو می‌مانند و هرگز کامل نمایش داده نمی‌شوند.",
+  tr_title:"ترجمه‌ی یک فصل", tr_input:"مسیر پوشه / فایل CBZ / تصویر", tr_input_ph:"/path/to/chapter-folder یا chapter.cbz", tr_output:"پوشه‌ی خروجی (اختیاری)", tr_output_ph:"پیش‌فرض: <name>-kumo کنار ورودی", tr_glossary:"واژه‌نامه‌ی سری (اختیاری)", tr_glossary_ph:"فایل glossary.toml کنار فصل خودکار پیدا می‌شود",
+  tr_mock:"حالت آزمایشی آفلاین", tr_force:"نادیده‌گرفتن کش", tr_noend:"بدون صفحه‌ی پایان", tr_start:"شروع ترجمه", tr_cancel:"لغو کار",
+  res_title:"فصل رندر‌شده", res_pages:"صفحه",
+  jobs_title:"کارها", jobs_empty:"هنوز کاری در این نشست ثبت نشده.", jobs_view:"لاگ", jobs_cancel:"لغو", jobs_running:"در حال اجرا", jobs_done:"انجام شد", jobs_failed:"ناموفق", jobs_cancelled:"لغو شد", jobs_log_empty:"برای دیدن لاگ، یک کار را انتخاب کن…",
+  set_title:"تنظیمات", set_hint:"ذخیره در config.toml", set_ai:"اتصال هوش مصنوعی", set_base:"آدرس پایه‌ی API (سازگار با OpenAI)", set_key:"کلید API", set_key_ph:"خالی بگذار تا کلید فعلی حفظ شود", set_model:"مدل چت", set_vision:"مدل بینایی (خواندن حباب‌ها)", set_temp:"دمای مدل", set_maxtok:"حداکثر توکن", set_timeout:"مهلت درخواست (ثانیه)", set_viside:"حداکثر ضلع تصویر بینایی (پیکسل)",
+  set_trans:"ترجمه", set_target:"زبان مقصد", set_tone:"لحن", set_tone_colloquial:"محاوره‌ای (طبیعی مثل اسکنلیشن)", set_tone_formal:"رسمی / ادبی", set_review:"بازبینی با AI (پالایش هر فصل)", set_autoshorten:"کوتاه‌سازی خودکار حباب‌های پر", set_rules:"قوانین سبک اضافه‌ی سری (هر خط یک قانون)",
+  set_render:"رندر و برندینگ", set_quality:"کیفیت JPEG (۴۰ تا ۱۰۰)", set_maxwidth:"حداکثر عرض صفحه‌ی PDF (pt)", set_team:"نام تیم", set_channel:"آیدی کانال", set_creator:"آیدی سازنده", set_endtitle:"عنوان صفحه‌ی پایان", set_endimage:"تصویر دلخواه صفحه‌ی پایان (مسیر اختیاری)", set_endnote:"یادداشت صفحه‌ی پایان", set_endpage:"افزودن صفحه‌ی پایان کومو",
+  set_dream:"حالت رویا", set_workspace:"پوشه‌ی کاری (TODO / IDEAS / NOTES)", set_workspace_ph:"خالی = پوشه‌ی جاری", set_agent:"دستور ایجنت خارجی (اختیاری)", set_maxtasks:"حداکثر تسک در هر شب", set_runmin:"دقیقه برای هر تسک", set_aipicker:"هوش مصنوعی تسک‌های امشب را انتخاب و طراحی کند",
+  set_save:"ذخیره‌ی تنظیمات", set_reset:"بازنشانی فرم", set_saved:"تنظیمات ذخیره شد ✓", set_saving:"در حال ذخیره…", set_failed:"ذخیره نشد",
+  doc_title:"دکتر و عیب‌یابی با هوش مصنوعی", doc_run:"اجرای بررسی", doc_ai:"بررسی با عیب‌یابی هوش مصنوعی", doc_thinking:"در حال عیب‌یابی…",
+  ask_title:"از هوش مصنوعی کومو بپرس", ask_label:"پرسش یا لاگ خطای تو", ask_ph:"درباره‌ی لحن ترجمه، یک باگ، لاگ خطا یا یک ایده بپرس…", ask_btn:"بپرس", ask_thinking:"در حال فکر کردن…",
+  gl_title:"واژه‌نامه‌ی سراسری", gl_sub:"در همه‌ی ترجمه‌ها استفاده می‌شود", gl_hint:"اسم‌ها، مکان‌ها و مهارت‌هایی که باید همیشه یک‌شکل ترجمه شوند. برای یک سری خاص، فایل glossary.toml را کنار فصل‌ها بگذار تا کومو خودکار بخواند (kumo glossary --help).", gl_source:"واژه‌ی مبدأ", gl_target:"فارسی", gl_add:"+ افزودن واژه", gl_save:"ذخیره‌ی واژه‌نامه", gl_saved:"واژه‌نامه ذخیره شد ✓", gl_empty:"هنوز واژه‌ای نیست — اسم‌ها، مکان‌ها یا مهارت‌هایی که باید ثابت بمانند را اضافه کن.",
+  dream_title:"حالت رویا — استفاده از توکن‌های باقی‌مانده وقتی خوابی", dream_hint:"رویا فایل‌های TODO / IDEAS / NOTES، کامنت‌های TODO کد و صف پین تو را می‌کاود، برای هر تسک SPEC.md و PROMPT.md می‌سازد و در صورت تنظیم، یک ایجنت کدنویسی خارجی را با مهلت زمانی و کامیت‌های محلی گیت اجرا می‌کند. هرگز push، انتشار، پرداخت پول یا خواندن اسرار انجام نمی‌دهد.",
+  pin_ph:"یک ایده برای شب بعدی پین کن…", pin_btn:"پین", ideas_refresh:"بروزرسانی ایده‌ها", dream_dry:"اجرای آزمایشی", dream_max_label:"تسک", dream_start:"شروع رویا", dream_cancel:"لغو رویا", report_btn:"آخرین گزارش",
+  ideas_title:"ایده‌های رتبه‌بندی‌شده", ideas_empty:"هنوز ایده‌ای بارگذاری نشده.", dream_log_label:"لاگ رویا", report_label:"گزارش صبحگاهی",
+  footer:"کاملاً محلی اجرا می‌شود؛ کلیدهایت روی همین سیستم می‌مانند", api_label_on:"API هوش مصنوعی", api_label_off:"API هوش مصنوعی · بدون کلید",
+  copied:"کپی شد", job_started:"کار شروع شد", err_prefix:"خطا: "
+}};
+
 let lang = localStorage.getItem('kumo.lang') || 'en';
+let statusData = null, configData = null, settingsDirty = false, glossaryDirty = false;
+let activeJob = null, pollTimer = null, jobsTimer = null;
+let glossaryTerms = [];
+
+const $ = id => document.getElementById(id);
 function t(k){ return (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k; }
-function applyLang(){
-  document.documentElement.lang = lang; document.documentElement.dir = lang === 'fa' ? 'rtl' : 'ltr';
-  document.querySelectorAll('[data-i18n]').forEach(el => { const k = el.getAttribute('data-i18n'); if(k) el.textContent = t(k); });
-  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { const k = el.getAttribute('data-i18n-placeholder'); if(k) el.placeholder = t(k); });
-  document.getElementById('langBtn').textContent = lang === 'en' ? 'فارسی' : 'English';
-  document.getElementById('apiPill').textContent = t('api_label');
-  localStorage.setItem('kumo.lang', lang);
-}
-function toggleLang(){ lang = lang === 'en' ? 'fa' : 'en'; applyLang(); }
+function el(tag, cls, text){ const n = document.createElement(tag); if(cls) n.className = cls; if(text !== undefined) n.textContent = text; return n; }
+function toast(msg){ const box = $('toast'); $('toastInner').textContent = msg; box.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => box.classList.remove('show'), 2200); }
+function fmtBytes(n){ if(!n && n !== 0) return ''; if(n < 1024) return n + ' B'; if(n < 1048576) return (n/1024).toFixed(1) + ' KB'; return (n/1048576).toFixed(1) + ' MB'; }
 async function api(path, opts){ const r = await fetch(path, opts); return await r.json(); }
-async function loadStatus(){
-  try {
-    const s = await api('/api/status');
-    document.getElementById('sModel').textContent = s.model || '—';
-    document.getElementById('sVision').textContent = s.vision_model || '—';
-    document.getElementById('sBase').textContent = s.base_url || '—';
-    document.getElementById('sKey').textContent = s.has_key ? '••••••••' : 'not set';
-    document.getElementById('sTarget').textContent = s.target_language || '—';
-    document.getElementById('sCfg').textContent = s.config_path || '—';
-    document.getElementById('apiDot').className = 'dot' + (s.has_key ? '' : ' off');
-  } catch(e){ console.error(e); }
+function postJSON(path, body){ return api(path, {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(body)}); }
+
+function applyLang(){
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === 'fa' ? 'rtl' : 'ltr';
+  document.title = lang === 'fa' ? 'استودیوی کومو' : 'KUMO Studio';
+  document.querySelectorAll('[data-i18n]').forEach(n => { const k = n.getAttribute('data-i18n'); if(k && I18N.en[k] !== undefined) n.textContent = t(k); });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(n => { const k = n.getAttribute('data-i18n-placeholder'); if(k) n.placeholder = t(k); });
+  $('langBtn').textContent = lang === 'en' ? 'فارسی' : 'English';
+  const emptyMap = lang === 'fa'
+    ? {trLog:'لاگ کار اینجا نمایش داده می‌شود…', jobsLog:'برای دیدن لاگ، یک کار را انتخاب کن…', docOut:'خروجی بررسی…', askOut:'پاسخ هوش مصنوعی اینجا نمایش داده می‌شود…', dreamLog:'لاگ رویا اینجا نمایش داده می‌شود…', reportOut:'گزارش صبحگاهی اینجا نمایش داده می‌شود…'}
+    : {trLog:'Job log will appear here…', jobsLog:'Select a job to see its log…', docOut:'Diagnostics output…', askOut:'The AI reply will appear here…', dreamLog:'Dream log will appear here…', reportOut:'Morning report will appear here…'};
+  Object.keys(emptyMap).forEach(id => $(id).setAttribute('data-empty', emptyMap[id]));
+  $('refreshBtn').title = t('refresh'); $('refreshBtn').setAttribute('aria-label', t('refresh'));
+  $('apiPill').textContent = statusData && statusData.has_key ? t('api_label_on') : t('api_label_off');
+  localStorage.setItem('kumo.lang', lang);
+  if(glossaryDirty) renderGlossary(); else loadGlossaryFromConfig();
+  loadIdeas();
+  loadReport();
+  setJobButtons();
+  if(activeJob) loadJobDetail(activeJob.id, false);
 }
+
+/* ---------- status & stats ---------- */
+async function loadStatus(){
+  try{
+    const s = await api('/api/status');
+    if(!s.ok) return;
+    statusData = s;
+    $('verPill').textContent = 'v' + s.version;
+    $('footVer').textContent = 'v' + s.version;
+    $('vModel').textContent = s.model || '—';
+    $('vVision').textContent = s.vision_model || '—';
+    $('vBase').textContent = s.base_url || '—';
+    $('vKey').textContent = s.has_key ? '••••••••' : t('status_notset');
+    $('vTarget').textContent = s.target_language || '—';
+    $('vWs').textContent = s.workspace || '—';
+    $('vCfg').textContent = s.config_path || '—';
+    $('apiDot').className = 'dot' + (s.has_key ? '' : ' off');
+    $('apiPill').textContent = s.has_key ? t('api_label_on') : t('api_label_off');
+    const h = s.history || {runs:0, pages:0, bubbles:0};
+    $('stRuns').textContent = h.runs; $('stPages').textContent = h.pages; $('stBubbles').textContent = h.bubbles;
+    try { const st = await api('/api/stats'); if(st.ok) $('stTm').textContent = st.tm_hits || 0; } catch(e){}
+    if(s.public_config){ configData = s.public_config; if(!settingsDirty) fillSettings(configData); if(!glossaryDirty) loadGlossaryFromConfig(); }
+  }catch(e){ console.error(e); }
+}
+
+/* ---------- settings ---------- */
+function fillSettings(c){
+  try{
+    $('sBaseUrl').value = c.ai.base_url || '';
+    $('sModel').value = c.ai.model || '';
+    $('sVision').value = c.ai.vision_model || '';
+    $('sKey').value = ''; $('sKey').placeholder = c.ai.has_key ? '••••••••  (' + t('set_key_ph') + ')' : t('set_key_ph');
+    $('sTemp').value = c.ai.temperature; $('sMaxTok').value = c.ai.max_tokens; $('sTimeout').value = c.ai.timeout_secs; $('sVisSide').value = c.ai.vision_max_side;
+    $('sTarget').value = c.target_language || 'fa';
+    $('sTone').value = c.style.tone || 'colloquial';
+    $('sReview').checked = !!c.style.review;
+    $('sAutoShorten').checked = c.style.auto_shorten !== false;
+    $('sRules').value = (c.style.extra_rules || []).join('\n');
+    $('sQuality').value = c.render.quality; $('sMaxWidth').value = c.render.max_width; $('sEndPage').checked = !!c.render.end_page;
+    $('sTeam').value = c.branding.team_name || ''; $('sChannel').value = c.branding.channel || ''; $('sCreator').value = c.branding.creator || '';
+    $('sEndTitle').value = c.branding.end_page_title || ''; $('sEndImage').value = c.branding.end_page_image || ''; $('sEndNote').value = c.branding.end_page_note || '';
+    $('sWorkspace').value = c.dream.workspace || ''; $('sAgent').value = c.dream.agent_command || '';
+    $('sMaxTasks').value = c.dream.max_tasks; $('sRunMin').value = c.dream.run_minutes; $('sAiPicker').checked = !!c.dream.use_ai_picker;
+  }catch(e){ console.error(e); }
+}
+function collectSettings(){
+  const num = (id, fb) => { const v = parseFloat($(id).value); return isNaN(v) ? fb : v; };
+  const patch = {
+    target_language: $('sTarget').value,
+    ai: { base_url: $('sBaseUrl').value.trim(), model: $('sModel').value.trim(), vision_model: $('sVision').value.trim(),
+          temperature: num('sTemp', 0.4), max_tokens: num('sMaxTok', 8192), timeout_secs: num('sTimeout', 240), vision_max_side: num('sVisSide', 1100) },
+    style: { tone: $('sTone').value, review: $('sReview').checked, auto_shorten: $('sAutoShorten').checked,
+             extra_rules: $('sRules').value.split('\n').map(x => x.trim()).filter(Boolean) },
+    render: { quality: num('sQuality', 92), max_width: num('sMaxWidth', 900), end_page: $('sEndPage').checked },
+    branding: { team_name: $('sTeam').value.trim(), channel: $('sChannel').value.trim(), creator: $('sCreator').value.trim(),
+                end_page_title: $('sEndTitle').value.trim(), end_page_image: $('sEndImage').value.trim(), end_page_note: $('sEndNote').value.trim() },
+    dream: { workspace: $('sWorkspace').value.trim(), agent_command: $('sAgent').value.trim(), max_tasks: num('sMaxTasks', 4), run_minutes: num('sRunMin', 45), use_ai_picker: $('sAiPicker').checked }
+  };
+  const key = $('sKey').value.trim();
+  if(key) patch.ai.api_key = key;
+  return patch;
+}
+async function saveSettings(){
+  const msg = $('setMsg'); msg.className = 'msg'; msg.textContent = t('set_saving');
+  try{
+    const r = await postJSON('/api/config', collectSettings());
+    if(!r.ok){ msg.className = 'msg err'; msg.textContent = t('set_failed') + ': ' + (r.error || ''); return; }
+    settingsDirty = false; configData = r.config; fillSettings(r.config);
+    msg.className = 'msg ok'; msg.textContent = t('set_saved');
+    toast(t('set_saved')); loadStatus();
+  }catch(e){ msg.className = 'msg err'; msg.textContent = String(e); }
+}
+function resetSettings(){ settingsDirty = false; $('setMsg').textContent = ''; if(configData) fillSettings(configData); }
+
+/* ---------- glossary ---------- */
+function loadGlossaryFromConfig(){
+  if(!configData || !configData.style) return;
+  const g = configData.style.glossary || {};
+  glossaryTerms = Object.keys(g).map(k => ({source:k, target:g[k]}));
+  glossaryDirty = false; renderGlossary();
+}
+function renderGlossary(){
+  const box = $('glTable'); box.innerHTML = '';
+  if(!glossaryTerms.length){ box.appendChild(el('div', 'empty', t('gl_empty'))); return; }
+  glossaryTerms.forEach((term, i) => {
+    const row = el('div', 'gl-row');
+    const src = el('input', 'g-src'); src.type = 'text'; src.placeholder = t('gl_source'); src.value = term.source || ''; src.setAttribute('aria-label', t('gl_source'));
+    src.addEventListener('input', () => { glossaryTerms[i].source = src.value; glossaryDirty = true; });
+    const dst = el('input', 'g-dst'); dst.type = 'text'; dst.placeholder = t('gl_target'); dst.value = term.target || ''; dst.setAttribute('aria-label', t('gl_target'));
+    dst.addEventListener('input', () => { glossaryTerms[i].target = dst.value; glossaryDirty = true; });
+    const del = el('button', 'small danger', '✕'); del.type = 'button'; del.title = 'Remove'; del.setAttribute('aria-label', 'Remove');
+    del.addEventListener('click', () => { glossaryTerms.splice(i, 1); glossaryDirty = true; renderGlossary(); });
+    row.append(src, dst, del); box.appendChild(row);
+  });
+}
+async function saveGlossary(){
+  const terms = {};
+  glossaryTerms.forEach(x => { const s = (x.source || '').trim(), d = (x.target || '').trim(); if(s && d) terms[s] = d; });
+  const msg = $('glMsg'); msg.className = 'msg'; msg.textContent = '…';
+  try{
+    const r = await postJSON('/api/glossary', {terms});
+    if(!r.ok){ msg.className = 'msg err'; msg.textContent = r.error || 'error'; return; }
+    msg.className = 'msg ok'; msg.textContent = t('gl_saved'); toast(t('gl_saved')); glossaryDirty = false; loadStatus();
+  }catch(e){ msg.className = 'msg err'; msg.textContent = String(e); }
+}
+
+/* ---------- doctor & ask ---------- */
 async function runDoctor(ai){
-  const el = document.getElementById('docOut'); el.textContent = '…';
-  try { const r = await api('/api/doctor', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ai: !!ai})}); el.textContent = (r.report || '') + (r.ai ? '\n\n🧠 ' + r.ai : ''); if(r.ai_error) el.textContent += '\n' + r.ai_error; }
-  catch(e){ el.textContent = String(e); }
+  const elOut = $('docOut'); elOut.textContent = ai ? t('doc_thinking') : '…';
+  $('docRun').disabled = true; $('docAi').disabled = true;
+  try{
+    const r = await postJSON('/api/doctor', {ai: !!ai});
+    let out = r.report || '';
+    if(r.ai) out += '\n\n🧠 ' + r.ai;
+    if(r.ai_error) out += '\n⚠️ ' + r.ai_error;
+    elOut.textContent = out;
+  }catch(e){ elOut.textContent = String(e); }
+  finally{ $('docRun').disabled = false; $('docAi').disabled = false; }
 }
 async function askAi(){
-  const prompt = document.getElementById('askInput').value.trim(); if(!prompt) return;
-  const el = document.getElementById('askOut'); el.textContent = t('ask_placeholder');
-  try { const r = await api('/api/ask', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({prompt})}); el.textContent = r.ok ? r.reply : ('Error: ' + r.error); }
-  catch(e){ el.textContent = String(e); }
+  const prompt = $('askInput').value.trim(); if(!prompt) return;
+  const out = $('askOut'); out.textContent = t('ask_thinking'); $('askBtn').disabled = true;
+  try{ const r = await postJSON('/api/ask', {prompt}); out.textContent = r.ok ? r.reply : (t('err_prefix') + (r.error || '')); }
+  catch(e){ out.textContent = String(e); }
+  finally{ $('askBtn').disabled = false; }
 }
-async function pinIdea(){
-  const inp = document.getElementById('pinInput'); const text = inp.value.trim(); if(!text) return;
-  await api('/api/pin', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({text})}); inp.value=''; loadIdeas();
+
+/* ---------- jobs ---------- */
+function statusClass(status){
+  if(!status) return '';
+  if(status.indexOf('running') === 0) return 'chip run';
+  if(status.indexOf('done') === 0) return 'chip done';
+  if(status.indexOf('cancel') === 0) return 'chip cancel';
+  return 'chip fail';
 }
-async function loadIdeas(){
-  const el = document.getElementById('ideasList');
-  try {
-    const r = await api('/api/ideas');
-    if(!r.ideas || !r.ideas.length){ el.textContent = t('ideas_empty'); return; }
-    el.innerHTML = '';
-    r.ideas.slice(0,12).forEach((idea,i)=>{ const d=document.createElement('div'); d.className='idea'; const b=document.createElement('div'); b.textContent = (i+1)+'. '+idea.title; const sm=document.createElement('small'); sm.textContent = idea.source + ' · score ' + idea.score; d.appendChild(b); d.appendChild(sm); el.appendChild(d); });
-  } catch(e){ el.textContent = String(e); }
+function statusText(status){
+  if(status.indexOf('running') === 0) return t('jobs_running');
+  if(status.indexOf('done') === 0) return t('jobs_done');
+  if(status.indexOf('cancel') === 0) return t('jobs_cancelled');
+  return t('jobs_failed') + (status.indexOf('(') > 0 ? ' ' + status.slice(status.indexOf('(')) : '');
 }
-async function loadReport(){
-  const el = document.getElementById('reportOut');
-  try { const r = await api('/api/report'); el.textContent = r.ok ? r.report : t('report_placeholder'); }
-  catch(e){ el.textContent = String(e); }
+function stopPoll(){ if(pollTimer){ clearInterval(pollTimer); pollTimer = null; } }
+function setJobButtons(){
+  const running = activeJob && activeJob.running;
+  $('trStart').disabled = !!(running && activeJob.kind === 'translate');
+  $('dreamStart').disabled = !!(running && activeJob.kind === 'dream');
+  $('trCancel').hidden = !(running && activeJob.kind === 'translate');
+  $('dreamCancel').hidden = !(running && activeJob.kind === 'dream');
+  const st = activeJob ? activeJob.status : '';
+  const cls = statusClass(st);
+  const label = st ? statusText(st) : '';
+  $('trStatus').textContent = activeJob && activeJob.kind === 'translate' ? label : '';
+  $('trStatus').className = 'sub ' + (activeJob && activeJob.kind === 'translate' ? cls : '');
+  $('trStatus').style.border = '0'; $('trStatus').style.background = 'none'; $('trStatus').style.padding = '0';
+  $('dreamStatus').textContent = activeJob && activeJob.kind === 'dream' ? label : '';
+  $('dreamStatus').className = 'sub ' + (activeJob && activeJob.kind === 'dream' ? cls : '');
+  $('dreamStatus').style.border = '0'; $('dreamStatus').style.background = 'none'; $('dreamStatus').style.padding = '0';
 }
-let jobId = null; let pollTimer = null;
 async function startJob(kind){
-  const logEl = document.getElementById(kind === 'translate' ? 'trLog' : 'dreamLog');
   let body = {kind};
   if(kind === 'translate'){
-    const input = document.getElementById('trInput').value.trim(); if(!input){ logEl.textContent = '⚠️ input path is required'; return; }
+    const input = $('trInput').value.trim();
+    if(!input){ $('trLog').textContent = '⚠️ ' + t('tr_input'); $('trInput').focus(); return; }
     body.input = input;
-    const out = document.getElementById('trOutput').value.trim(); if(out) body.output = out;
-    body.mock = document.getElementById('trMock').checked;
-    body.force = document.getElementById('trForce').checked;
-    body.no_end_page = document.getElementById('trNoEnd').checked;
+    const out = $('trOutput').value.trim(); if(out) body.output = out;
+    const gl = $('trGlossary').value.trim(); if(gl) body.glossary = gl;
+    body.mock = $('trMock').checked; body.force = $('trForce').checked; body.no_end_page = $('trNoEnd').checked;
   } else {
-    body.dry_run = document.getElementById('dreamDry').checked;
+    body.dry_run = $('dreamDry').checked;
+    const m = parseInt($('dreamMax').value, 10); if(m > 0) body.max_tasks = m;
   }
-  try {
-    const r = await api('/api/jobs', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(body)});
-    if(!r.ok){ logEl.textContent = 'Error: ' + (r.error || 'could not start job'); return; }
-    jobId = r.id; logEl.textContent = '…';
-    if(pollTimer) clearInterval(pollTimer);
-    pollTimer = setInterval(pollJob, 1200); pollJob();
-  } catch(e){ logEl.textContent = String(e); }
+  try{
+    const r = await postJSON('/api/jobs', body);
+    if(!r.ok){ (kind === 'translate' ? $('trLog') : $('dreamLog')).textContent = t('err_prefix') + (r.error || ''); return; }
+    if(kind === 'translate'){ $('trLog').textContent = '…'; $('trResult').hidden = true; }
+    else $('dreamLog').textContent = '…';
+    activeJob = {id: r.id, kind, status: 'running', running: true};
+    toast(t('job_started'));
+    setJobButtons(); loadJobs();
+    stopPoll(); pollTimer = setInterval(() => pollActive(), 1100); pollActive();
+  }catch(e){ (kind === 'translate' ? $('trLog') : $('dreamLog')).textContent = String(e); }
 }
-async function pollJob(){
-  if(!jobId) return;
-  try {
-    const r = await api('/api/jobs?id=' + encodeURIComponent(jobId));
-    const job = r.job; if(!job) return;
-    const logEl = document.getElementById(job.kind === 'translate' ? 'trLog' : 'dreamLog');
-    logEl.textContent = (job.log || '').trim() || '…';
-    logEl.scrollTop = logEl.scrollHeight;
-    if(job.status !== 'running'){ clearInterval(pollTimer); pollTimer = null; if(job.kind === 'dream') { loadReport(); } }
-  } catch(e){ console.error(e); }
+async function pollActive(){
+  if(!activeJob) { stopPoll(); return; }
+  await loadJobDetail(activeJob.id, true);
 }
-applyLang(); loadStatus(); loadIdeas(); loadReport();
+async function loadJobDetail(id, isActivePoll){
+  try{
+    const r = await api('/api/jobs?id=' + encodeURIComponent(id));
+    if(!r.ok || !r.job) return;
+    const job = r.job;
+    const running = job.status === 'running';
+    if(activeJob && activeJob.id === id && isActivePoll){ activeJob.status = job.status; activeJob.running = running; setJobButtons(); }
+    if(job.kind === 'translate'){
+      $('trLog').textContent = (job.log || '').trim() || '…';
+      $('trLog').scrollTop = $('trLog').scrollHeight;
+      if(!running && job.status.indexOf('done') === 0) loadJobFiles(id);
+    } else {
+      $('dreamLog').textContent = (job.log || '').trim() || '…';
+      $('dreamLog').scrollTop = $('dreamLog').scrollHeight;
+      if(!running && job.status.indexOf('done') === 0) loadReport();
+    }
+    if(!isActivePoll) $('jobsLog').textContent = (job.log || '').trim() || '…';
+    if(isActivePoll && !running){
+      stopPoll(); loadJobs(); loadStatus();
+      if(activeJob && activeJob.id === id){ activeJob.running = false; activeJob.status = job.status; setJobButtons(); }
+    }
+  }catch(e){ console.error(e); }
+}
+async function cancelJob(id){
+  try{
+    const r = await postJSON('/api/jobs/cancel', {id});
+    if(r.ok) toast(t('jobs_cancelled'));
+    loadJobs();
+    if(activeJob && activeJob.id === id) pollActive();
+  }catch(e){ console.error(e); }
+}
+async function loadJobs(){
+  try{
+    const r = await api('/api/jobs');
+    if(!r.ok) return;
+    const jobs = r.jobs || [];
+    $('jobsCount').textContent = jobs.length ? String(jobs.length) : '';
+    const box = $('jobsList'); box.innerHTML = '';
+    if(!jobs.length){ box.appendChild(el('div', 'empty', t('jobs_empty'))); return; }
+    jobs.forEach(job => {
+      const row = el('div', 'job');
+      const chip = el('span', statusClass(job.status), statusText(job.status));
+      const lbl = el('span', 'jlabel', job.label || job.kind); lbl.title = job.label || '';
+      const time = el('span', 'jtime', job.started || '');
+      const view = el('button', 'small ghost', t('jobs_view')); view.type = 'button';
+      view.addEventListener('click', () => {
+        if(job.status === 'running'){
+          activeJob = {id: job.id, kind: job.kind, status: job.status, running: true};
+          setJobButtons(); loadJobDetail(job.id, false);
+          stopPoll(); pollTimer = setInterval(() => pollActive(), 1100);
+        } else {
+          loadJobDetail(job.id, false);
+        }
+      });
+      row.append(chip, lbl, time, view);
+      if(job.status === 'running'){
+        const cancel = el('button', 'small danger', t('jobs_cancel')); cancel.type = 'button';
+        cancel.addEventListener('click', () => cancelJob(job.id));
+        row.appendChild(cancel);
+      }
+      box.appendChild(row);
+    });
+  }catch(e){ console.error(e); }
+}
+
+/* ---------- preview ---------- */
+function fileUrl(id, name, download){ return '/api/job/file?id=' + encodeURIComponent(id) + '&name=' + encodeURIComponent(name) + (download ? '&download=1' : ''); }
+async function loadJobFiles(id){
+  try{
+    const r = await api('/api/job/files?id=' + encodeURIComponent(id));
+    const box = $('trResult');
+    if(!r.ok){ box.hidden = true; return; }
+    const files = r.files || [], pages = r.pages || [];
+    if(!files.length && !pages.length){ box.hidden = true; return; }
+    $('resOut').textContent = r.output || '';
+    const links = $('resFiles'); links.innerHTML = '';
+    files.forEach(f => {
+      const a = el('a', 'file-link'); a.href = fileUrl(id, f.name, true); a.setAttribute('download', '');
+      const icon = f.ext === 'pdf' ? '📕' : f.ext === 'cbz' ? '🗜️' : '🧾';
+      a.append(el('span', '', icon), el('span', '', f.name), el('small', '', fmtBytes(f.size)));
+      links.appendChild(a);
+    });
+    const thumbs = $('resThumbs'); thumbs.innerHTML = '';
+    pages.forEach((p, i) => {
+      const a = el('a', 'thumb'); a.href = fileUrl(id, 'pages/' + p.name, false); a.target = '_blank'; a.rel = 'noopener'; a.title = p.name;
+      const img = el('img'); img.loading = 'lazy'; img.alt = p.name; img.src = fileUrl(id, 'pages/' + p.name, false);
+      a.appendChild(img); thumbs.appendChild(a);
+    });
+    box.hidden = false;
+  }catch(e){ console.error(e); }
+}
+
+/* ---------- dream ---------- */
+async function pinIdea(){
+  const inp = $('pinInput'); const text = inp.value.trim(); if(!text) return;
+  const r = await postJSON('/api/pin', {text});
+  if(r.ok){ inp.value = ''; loadIdeas(); }
+}
+async function loadIdeas(){
+  const box = $('ideasList');
+  try{
+    const r = await api('/api/ideas');
+    box.innerHTML = '';
+    if(!r.ideas || !r.ideas.length){ box.appendChild(el('div', 'empty', t('ideas_empty'))); return; }
+    r.ideas.slice(0, 12).forEach((idea, i) => {
+      const row = el('div', 'idea');
+      row.appendChild(el('span', 'num', String(i + 1)));
+      const body = el('div', 'body');
+      body.appendChild(el('div', 'title', idea.title));
+      body.appendChild(el('small', '', idea.source));
+      row.appendChild(body);
+      row.appendChild(el('span', 'score', '★ ' + idea.score));
+      box.appendChild(row);
+    });
+  }catch(e){ box.innerHTML = ''; box.appendChild(el('div', 'empty', String(e))); }
+}
+async function loadReport(){
+  try{ const r = await api('/api/report'); $('reportOut').textContent = r.ok ? r.report : ''; }
+  catch(e){ $('reportOut').textContent = String(e); }
+}
+
+/* ---------- bindings ---------- */
+$('langBtn').addEventListener('click', () => { lang = lang === 'en' ? 'fa' : 'en'; applyLang(); loadStatus(); loadJobs(); });
+$('refreshBtn').addEventListener('click', () => { loadStatus(); loadJobs(); loadIdeas(); loadReport(); });
+$('editSetBtn').addEventListener('click', () => { $('settingsCard').scrollIntoView({behavior:'smooth', block:'start'}); $('sBaseUrl').focus({preventScroll:true}); });
+$('runDocBtn').addEventListener('click', () => runDoctor(false));
+['sBaseUrl','sKey','sModel','sVision','sTemp','sMaxTok','sTimeout','sVisSide','sTarget','sTone','sReview','sAutoShorten','sRules','sQuality','sMaxWidth','sTeam','sChannel','sCreator','sEndTitle','sEndImage','sEndNote','sEndPage','sWorkspace','sAgent','sMaxTasks','sRunMin','sAiPicker'].forEach(id => {
+  const n = $(id); const ev = (n.type === 'checkbox' || n.tagName === 'SELECT') ? 'change' : 'input';
+  n.addEventListener(ev, () => { settingsDirty = true; });
+});
+$('saveSetBtn').addEventListener('click', saveSettings);
+$('resetSetBtn').addEventListener('click', resetSettings);
+$('glAdd').addEventListener('click', () => { glossaryTerms.push({source:'', target:''}); glossaryDirty = true; renderGlossary(); const rows = $('glTable').querySelectorAll('.g-src'); if(rows.length) rows[rows.length-1].focus(); });
+$('glSave').addEventListener('click', saveGlossary);
+$('docRun').addEventListener('click', () => runDoctor(false));
+$('docAi').addEventListener('click', () => runDoctor(true));
+$('askBtn').addEventListener('click', askAi);
+$('askInput').addEventListener('keydown', e => { if((e.ctrlKey || e.metaKey) && e.key === 'Enter') askAi(); });
+$('trStart').addEventListener('click', () => startJob('translate'));
+$('trCancel').addEventListener('click', () => { if(activeJob) cancelJob(activeJob.id); });
+$('dreamStart').addEventListener('click', () => startJob('dream'));
+$('dreamCancel').addEventListener('click', () => { if(activeJob) cancelJob(activeJob.id); });
+$('pinBtn').addEventListener('click', pinIdea);
+$('pinInput').addEventListener('keydown', e => { if(e.key === 'Enter') pinIdea(); });
+$('ideasBtn').addEventListener('click', loadIdeas);
+$('reportBtn').addEventListener('click', loadReport);
+
+/* ---------- boot ---------- */
+applyLang();
+loadStatus();
+loadIdeas();
+loadReport();
+loadJobs();
+jobsTimer = setInterval(() => { if(!document.hidden) loadJobs(); }, 5000);
 </script>
 </body>
 </html>

@@ -30,6 +30,8 @@ pub struct TextEngine {
 pub struct FitResult {
     pub size: f32,
     pub width: f32,
+    /// false when even the minimum font size overflows the box (text would be clipped/too tall)
+    pub fits: bool,
 }
 
 impl TextEngine {
@@ -115,14 +117,17 @@ impl TextEngine {
             return FitResult {
                 size: lo,
                 width: w0,
+                fits: false,
             };
         }
         let mut best = lo;
+        let mut best_ok = true;
         for _ in 0..12 {
             let mid = (lo + hi) * 0.5;
             let (_, _, ok) = test(self, mid);
             if ok {
                 best = mid;
+                best_ok = true;
                 lo = mid;
             } else {
                 hi = mid;
@@ -136,12 +141,13 @@ impl TextEngine {
         FitResult {
             size: best,
             width: w,
+            fits: best_ok,
         }
     }
 
-    /// Draw centred text inside `rect`. Returns the chosen font size.
+    /// Draw centred text inside `rect`; returns the chosen font size and whether it fits at `min_size`.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_fitted(
+    pub fn draw_fitted_checked(
         &mut self,
         img: &mut RgbaImage,
         text: &str,
@@ -154,9 +160,9 @@ impl TextEngine {
         line_factor: f32,
         max_lines: usize,
         shadow: bool,
-    ) -> f32 {
+    ) -> (f32, bool) {
         if text.trim().is_empty() {
-            return 0.0;
+            return (0.0, true);
         }
         let fit = self.fit(
             text,
@@ -178,7 +184,7 @@ impl TextEngine {
             self.draw_buffer(img, &buffer, ox + 1.5, oy + 1.8, rect.w, sh);
         }
         self.draw_buffer(img, &buffer, ox, oy, rect.w, color);
-        fit.size
+        (fit.size, fit.fits)
     }
 
     /// Draw multi-line text centred horizontally at a known font size; returns total height.

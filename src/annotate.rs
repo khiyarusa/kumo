@@ -61,11 +61,13 @@ Analyze this image slice and list every story text block that should be translat
 Return ONLY valid JSON (no markdown, no commentary):
 {"bubbles":[{"type":"speech|narration|thought|system|shout|sfx","text":"original text","bbox":[x0,y0,x1,y1]}]}
 Rules:
-- bbox is [x0,y0,x1,y1] normalized 0..1000 on THIS image, around the interior area where the translated text should be placed (inside the speech bubble / narration box).
-- one entry per bubble or text block; preserve line breaks with \n; never merge separate bubbles.
-- skip logos, credits, watermarks, page numbers and huge decorative stylized sound-effect artwork.
+- bbox is [x0,y0,x1,y1] normalized 0..1000 on THIS image, an axis-aligned box around the interior text area where the translated text should be placed (inside the speech bubble / narration box / caption).
+- Read right-to-left manga panels and top-to-bottom webtoons carefully; list in natural reading order.
+- one entry per bubble or text block; preserve line breaks with \n; never merge separate bubbles or speakers.
+- type hints: speech = normal dialogue; shout = screaming/emphasized dialogue; thought = inner monologue or thought bubble; narration = captions/boxes/recap text; system = game/status window text; sfx = readable sound-effect lettering.
+- include readable sound effects (as type sfx) even when stylized; skip only logos, scanlation credits, watermarks and page numbers.
 - if a bubble is cut off at the top or bottom edge of the slice, skip it (another slice covers it).
-- transcribe the original text only; do not translate yet.
+- transcribe the original text exactly as written (keep character names, capitalization and punctuation); do not translate yet.
 - if there is no text return {"bubbles":[]}."#
 }
 
@@ -108,16 +110,54 @@ pub fn annotate_page_vision(path: &Path, cfg: &Config, log: &dyn Fn(&str)) -> Re
         )?;
         slice_no += 1;
         log(&format!("vision slice {slice_no}: y={y0}..{y1}"));
-        let msgs = vec![
+        let mut msgs = vec![
             msg_system(vision_prompt()),
             msg_user_vision(
                 &format!("Read this manga page slice (part {slice_no}) and return the JSON."),
                 &data_url,
             ),
         ];
-        let content = client.chat(&msgs)?;
-        let v = extract_json(&content)?;
-        let bubbles = parse_annotations(&v);
+        let mut bubbles: Vec<Bubble> = Vec::new();
+        let mut last_err: Option<anyhow::Error> = None;
+        let mut parsed_ok = false;
+        for attempt in 0..3 {
+            match client.chat(&msgs) {
+                Ok(content) => match extract_json(&content) {
+                    Ok(v) if v.is_array() || v.get("bubbles").is_some() => {
+                        bubbles = parse_annotations(&v);
+                        parsed_ok = true;
+                        break;
+                    }
+                    Ok(_) => {
+                        last_err = Some(anyhow::anyhow!("vision reply JSON had no bubbles array"));
+                        if attempt < 2 {
+                            msgs.push(json!({"role": "assistant", "content": content}));
+                            msgs.push(crate::ai::msg_user(
+                                "That JSON was not in the required shape. Reply with ONLY {\"bubbles\":[...]} using the exact schema, no markdown or commentary.",
+                            ));
+                        }
+                    }
+                    Err(e) => {
+                        last_err = Some(e);
+                        if attempt < 2 {
+                            msgs.push(json!({"role": "assistant", "content": content}));
+                            msgs.push(crate::ai::msg_user(
+                                "That reply was not valid JSON. Reply with ONLY the JSON object {\"bubbles\":[...]}, no markdown or commentary.",
+                            ));
+                        }
+                    }
+                },
+                Err(e) => {
+                    last_err = Some(e);
+                }
+            }
+        }
+        if !parsed_ok {
+            return Err(last_err.unwrap_or_else(|| {
+                anyhow::anyhow!("vision model returned no usable annotations")
+            }))
+            .with_context(|| format!("vision slice {slice_no} (y={y0}..{y1})"));
+        }
         let sh = (y1 - y0) as f32;
         for mut b in bubbles {
             if b.text.trim().is_empty() {

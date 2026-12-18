@@ -26,6 +26,8 @@ vision_max_side = 1100
 [style]
 tone = "colloquial"
 review = false
+# When a translation overflows its bubble even at minimum size, ask AI for a shorter phrasing once
+auto_shorten = true
 # Extra series-specific style rules (list of strings)
 extra_rules = []
 # Glossary applied to every translation (source = target)
@@ -37,10 +39,6 @@ extra_rules = []
 quality = 92
 max_width = 900
 end_page = true
-# Optional custom fonts (family names). Empty = bundled fonts.
-font_normal = ""
-font_display = ""
-font_nastaliq = ""
 
 [branding]
 team_name = "KUMO"
@@ -101,7 +99,7 @@ pub struct AiConfig {
     #[serde(default)]
     pub vision_model: String,
     #[serde(default = "d_temp")]
-    pub temperature: f32,
+    pub temperature: f64,
     #[serde(default = "d_max_tokens")]
     pub max_tokens: u32,
     #[serde(default = "d_timeout")]
@@ -115,7 +113,7 @@ fn d_base() -> String {
 fn d_model() -> String {
     "deepseek-chat".into()
 }
-fn d_temp() -> f32 {
+fn d_temp() -> f64 {
     0.4
 }
 fn d_max_tokens() -> u32 {
@@ -142,12 +140,14 @@ impl Default for AiConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StyleConfig {
     #[serde(default = "d_tone")]
     pub tone: String,
     #[serde(default)]
     pub review: bool,
+    #[serde(default = "d_true")]
+    pub auto_shorten: bool,
     #[serde(default)]
     pub glossary: BTreeMap<String, String>,
     #[serde(default)]
@@ -155,6 +155,17 @@ pub struct StyleConfig {
 }
 fn d_tone() -> String {
     "colloquial".into()
+}
+impl Default for StyleConfig {
+    fn default() -> Self {
+        Self {
+            tone: d_tone(),
+            review: false,
+            auto_shorten: true,
+            glossary: BTreeMap::new(),
+            extra_rules: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,12 +176,6 @@ pub struct RenderConfig {
     pub max_width: u32,
     #[serde(default = "d_true")]
     pub end_page: bool,
-    #[serde(default)]
-    pub font_normal: String,
-    #[serde(default)]
-    pub font_display: String,
-    #[serde(default)]
-    pub font_nastaliq: String,
 }
 fn d_quality() -> u8 {
     92
@@ -187,9 +192,6 @@ impl Default for RenderConfig {
             quality: d_quality(),
             max_width: d_width(),
             end_page: true,
-            font_normal: String::new(),
-            font_display: String::new(),
-            font_nastaliq: String::new(),
         }
     }
 }
@@ -291,6 +293,7 @@ impl Default for Config {
             style: StyleConfig {
                 tone: d_tone(),
                 review: false,
+                auto_shorten: true,
                 glossary: BTreeMap::new(),
                 extra_rules: vec![],
             },
@@ -335,16 +338,22 @@ impl Config {
         }
     }
 
-    pub fn load(explicit: Option<&str>) -> Result<Self> {
+    /// Load the config file without applying environment overrides.
+    /// Used when saving edits from the dashboard so env-only secrets (KUMO_API_KEY) are never
+    /// accidentally written to disk.
+    pub fn load_disk(explicit: Option<&str>) -> Result<Self> {
         let path = Self::resolve_path(explicit);
-        let mut cfg = if path.exists() {
+        if path.exists() {
             let text = std::fs::read_to_string(&path)
                 .with_context(|| format!("reading {}", path.display()))?;
-            toml::from_str::<Config>(&text)
-                .with_context(|| format!("parsing {}", path.display()))?
+            toml::from_str::<Config>(&text).with_context(|| format!("parsing {}", path.display()))
         } else {
-            Config::default()
-        };
+            Ok(Config::default())
+        }
+    }
+
+    pub fn load(explicit: Option<&str>) -> Result<Self> {
+        let mut cfg = Self::load_disk(explicit)?;
         cfg.apply_env();
         Ok(cfg)
     }
@@ -386,7 +395,8 @@ impl Config {
             std::fs::create_dir_all(parent)?;
         }
         let text = toml::to_string_pretty(self).context("serialising config")?;
-        std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+        crate::util::write_atomic_str(&path, &text)
+            .with_context(|| format!("writing {}", path.display()))?;
         Ok(path)
     }
 
@@ -398,7 +408,7 @@ impl Config {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&path, CONFIG_TEMPLATE)?;
+        crate::util::write_atomic_str(&path, CONFIG_TEMPLATE)?;
         Ok((path, true))
     }
 

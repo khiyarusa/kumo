@@ -40,7 +40,7 @@ impl AiClient {
             api_key: ai.api_key.clone(),
             model,
             timeout_secs: ai.timeout_secs,
-            temperature: ai.temperature,
+            temperature: ai.temperature as f32,
             max_tokens: ai.max_tokens,
         })
     }
@@ -139,11 +139,11 @@ impl AiClient {
     }
 }
 
-pub fn msg_system(text: &str) -> Value {
-    json!({"role":"system","content": text})
+pub fn msg_system(text: impl Into<String>) -> Value {
+    json!({"role":"system","content": text.into()})
 }
-pub fn msg_user(text: &str) -> Value {
-    json!({"role":"user","content": text})
+pub fn msg_user(text: impl Into<String>) -> Value {
+    json!({"role":"user","content": text.into()})
 }
 pub fn msg_user_vision(prompt: &str, image_data_url: &str) -> Value {
     json!({"role":"user","content":[

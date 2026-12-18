@@ -180,6 +180,133 @@ fn regex_numbered(s: &str) -> bool {
 }
 
 /// Mine ideas from the pin queue, workspace note files and configured sources.
+/// Mine TODO/FIXME comments from source code under the workspace (bounded depth/size/count).
+fn mine_code_todos(ws: &Path, out: &mut Vec<Idea>, seen: &mut HashMap<String, usize>) {
+    const EXTS: &[&str] = &[
+        "rs", "py", "ts", "tsx", "js", "jsx", "mjs", "go", "java", "kt", "kts", "c", "h", "cc",
+        "cpp", "hpp", "cs", "rb", "php", "swift", "lua", "sh", "bash", "zsh", "sql", "vue",
+        "svelte", "html", "css", "scss", "md",
+    ];
+    const SKIP_DIRS: &[&str] = &[
+        "target",
+        "node_modules",
+        ".git",
+        "dist",
+        "build",
+        "vendor",
+        "__pycache__",
+        ".venv",
+        "venv",
+        ".cache",
+        ".next",
+        ".nuxt",
+        ".svelte-kit",
+        "coverage",
+        "tmp",
+        "temp",
+        ".idea",
+        ".vscode",
+        "out",
+        "bin",
+        "obj",
+        "Pods",
+        ".gradle",
+        ".tox",
+        ".mypy_cache",
+        ".pytest_cache",
+    ];
+    let mut scanned = 0usize;
+    let mut found = 0usize;
+    for entry in walkdir::WalkDir::new(ws)
+        .max_depth(4)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+    {
+        if found >= 50 || scanned >= 4000 {
+            break;
+        }
+        let path = entry.path();
+        if entry.file_type().is_dir() {
+            continue;
+        }
+        // only check folders inside the workspace (an ancestor like /tmp or /home/user/tmp is fine)
+        let rel_path = path.strip_prefix(ws).unwrap_or(path);
+        if rel_path.components().any(|c| {
+            SKIP_DIRS
+                .iter()
+                .any(|d| c.as_os_str().to_string_lossy() == *d)
+        }) {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_lowercase())
+            .unwrap_or_default();
+        if !EXTS.contains(&ext.as_str()) {
+            continue;
+        }
+        if entry.metadata().map(|m| m.len() > 220_000).unwrap_or(true) {
+            continue;
+        }
+        scanned += 1;
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let rel = rel_path.display().to_string();
+        for (ln, line) in text.lines().enumerate() {
+            if found >= 50 {
+                break;
+            }
+            let trimmed = line.trim();
+            let marker_pos = ["TODO", "FIXME", "XXX", "HACK"]
+                .iter()
+                .find_map(|m| trimmed.find(m).map(|p| (m, p)));
+            let Some((marker, pos)) = marker_pos else {
+                continue;
+            };
+            // require a delimiter right after the marker ("TODO:", "TODO ", "FIXME(")
+            // a marker directly inside quotes/escape is documentation or a string literal, not a task
+            if trimmed[..pos]
+                .chars()
+                .next_back()
+                .map(|c| matches!(c, '"' | '\'' | '`' | '\\'))
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let rest = &trimmed[pos + marker.len()..];
+            if !rest.is_empty() && !rest.starts_with([':', ' ', '(', '-']) {
+                continue;
+            }
+            // "TODO / IDEAS / NOTES" style prose is documentation, not a task
+            if rest.trim_start().starts_with('/') || rest.trim_start().starts_with(',') {
+                continue;
+            }
+            let first_line = rest.split("\\n").next().unwrap_or(rest);
+            let note: String = first_line
+                .trim_start_matches([':', ' ', '-', '('])
+                .trim_end_matches(['*', '/', '>', ')'])
+                .trim()
+                .chars()
+                .take(150)
+                .collect();
+            if note.chars().count() < 4 {
+                continue;
+            }
+            let title = format!("{marker}: {note}");
+            let detail = format!(
+                "{rel}:{} — {}",
+                ln + 1,
+                trimmed.chars().take(240).collect::<String>()
+            );
+            add_idea(out, seen, &title, &format!("{rel}:{}", ln + 1), &detail, 3);
+            found += 1;
+        }
+    }
+}
+
 pub fn mine_ideas(cfg: &Config, workspace_override: Option<&str>) -> Vec<Idea> {
     let mut ideas: Vec<Idea> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -253,6 +380,8 @@ pub fn mine_ideas(cfg: &Config, workspace_override: Option<&str>) -> Vec<Idea> {
     for f in files {
         scan_markdown_file(&f, &mut ideas, &mut seen);
     }
+    // 3) TODO / FIXME comments in source code
+    mine_code_todos(&ws, &mut ideas, &mut seen);
     ideas.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.cmp(&b.title)));
     ideas.truncate(80);
     ideas
@@ -416,6 +545,145 @@ fn git_checkpoint(folder: &Path, msg: &str) {
     let _ = git(&["commit", "-q", "--no-verify", "-m", msg]);
 }
 
+/// Safety rules appended to every Dream prompt so an external agent stays inside its sandbox.
+pub const DREAM_SAFETY_RULES: &str = "\n\n## KUMO Dream safety rules (mandatory)\n- Work only inside this task folder. Do not read or modify files outside it (except read-only system tools).\n- Never run git push, open a PR, call gh release, publish a package, deploy anything, or run a command that spends money.\n- Never read, print, copy or commit secrets: no .env files, API keys, tokens, SSH keys or credential stores.\n- Keep changes minimal, tested and documented. Prefer small verifiable steps.\n- Before finishing, update NOTES.md with what you changed, how you tested it, and anything left over.\n";
+
+/// Env vars that must never leak into an external Dream agent (KUMO secrets, publish/push tokens,
+/// cloud credentials). Vendor LLM auth needed by the agent CLI itself (ANTHROPIC_*, CLAUDE_*,
+/// OPENAI_*, CODEX_*) is kept so subscription/API logins continue to work.
+pub fn should_strip_env(name: &str) -> bool {
+    let up = name.to_uppercase();
+    if ["ANTHROPIC_", "CLAUDE_", "OPENAI_", "CODEX_"]
+        .iter()
+        .any(|p| up.starts_with(p))
+    {
+        return false;
+    }
+    if up.starts_with("KUMO_") {
+        return true;
+    }
+    if [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GIT_ASKPASS",
+        "SSH_AUTH_SOCK",
+        "SSH_AGENT_PID",
+        "NPM_TOKEN",
+        "NODE_AUTH_TOKEN",
+        "CARGO_REGISTRY_TOKEN",
+        "PYPI_TOKEN",
+        "TWINE_PASSWORD",
+        "TWINE_USERNAME",
+        "DOCKER_CONFIG",
+        "KUBECONFIG",
+    ]
+    .contains(&up.as_str())
+    {
+        return true;
+    }
+    if ["AWS_", "AZURE_", "GOOGLE_", "GCP_", "DOCKER_", "KUBE"]
+        .iter()
+        .any(|p| up.starts_with(p))
+    {
+        return true;
+    }
+    up.ends_with("_KEY")
+        || up.ends_with("_SECRET")
+        || up.ends_with("_TOKEN")
+        || up.ends_with("_PASSWORD")
+        || up.contains("PASSWORD")
+}
+
+/// Strip secrets from an outgoing agent command and pin safe defaults.
+pub fn sanitize_agent_command(command: &mut Command, task_dir: &Path) {
+    let strip: Vec<String> = std::env::vars_os()
+        .filter_map(|(k, _)| k.into_string().ok())
+        .filter(|k| should_strip_env(k))
+        .collect();
+    for k in strip {
+        command.env_remove(k);
+    }
+    command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("KUMO_DREAM", "1")
+        .env("KUMO_SAFE", "1")
+        .env("KUMO_TASK_DIR", task_dir);
+}
+
+/// Replace `{prompt}` / `{prompt_file}` with expansions of the `KUMO_PROMPT` / `KUMO_PROMPT_FILE`
+/// environment variables, respecting the surrounding shell quoting context. The prompt text is
+/// never inlined into the shell command itself, so newlines, quotes, `$()`, backticks or `;`
+/// coming from notes/TODOs can never be executed as shell code. If the command has no
+/// placeholder, `"${KUMO_PROMPT}"` is appended as a single argument.
+pub fn substitute_prompt_placeholders(cmdline: &str) -> String {
+    const PROMPT_VAR: &str = "${KUMO_PROMPT}";
+    const FILE_VAR: &str = "${KUMO_PROMPT_FILE}";
+    let mut out = String::with_capacity(cmdline.len() + 32);
+    let mut quote: Option<char> = None;
+    let mut chars = cmdline.char_indices().peekable();
+    let mut any = false;
+    while let Some((i, c)) = chars.next() {
+        if quote != Some('\'') && c == '\\' {
+            out.push(c);
+            if let Some((_, n)) = chars.next() {
+                out.push(n);
+            }
+            continue;
+        }
+        if c == '\'' && quote != Some('"') {
+            quote = if quote == Some('\'') {
+                None
+            } else {
+                Some('\'')
+            };
+            out.push(c);
+            continue;
+        }
+        if c == '"' && quote != Some('\'') {
+            quote = if quote == Some('"') { None } else { Some('"') };
+            out.push(c);
+            continue;
+        }
+        let rest = &cmdline[i..];
+        let var = if rest.starts_with("{prompt_file}") {
+            Some((FILE_VAR, "{prompt_file}".len()))
+        } else if rest.starts_with("{prompt}") {
+            Some((PROMPT_VAR, "{prompt}".len()))
+        } else {
+            None
+        };
+        if let Some((var, len)) = var {
+            any = true;
+            match quote {
+                None => {
+                    out.push('"');
+                    out.push_str(var);
+                    out.push('"');
+                }
+                Some('"') => out.push_str(var),
+                Some('\'') => {
+                    // close single quotes, expand inside double quotes, reopen single quotes
+                    out.push('\'');
+                    out.push('"');
+                    out.push_str(var);
+                    out.push('"');
+                    out.push('\'');
+                }
+                _ => out.push_str(var),
+            }
+            for _ in 1..len {
+                chars.next();
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    if !any {
+        out.push_str(" \"${KUMO_PROMPT}\"");
+    }
+    out
+}
+
 fn run_agent_timeout(
     cmdline: &str,
     prompt: &str,
@@ -423,16 +691,11 @@ fn run_agent_timeout(
     log_path: &Path,
     timeout: Duration,
 ) -> (String, String) {
-    let full = if cmdline.contains("{prompt}") {
-        // write prompt to file too and pass path if placeholder used as {prompt_file}
-        let pf = cwd.join("PROMPT.md");
-        let _ = std::fs::write(&pf, prompt);
-        cmdline
-            .replace("{prompt_file}", &pf.display().to_string())
-            .replace("{prompt}", &prompt.replace('"', "'"))
-    } else {
-        format!("{cmdline} {}", prompt.replace('"', "'"))
-    };
+    // always keep an up-to-date PROMPT.md and pass the prompt via environment, never via shell text
+    let cwd_abs = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let pf = cwd_abs.join("PROMPT.md");
+    let _ = std::fs::write(&pf, prompt);
+    let full = substitute_prompt_placeholders(cmdline);
     let log_file = match std::fs::File::create(log_path) {
         Ok(f) => f,
         Err(e) => return ("failed".into(), format!("cannot create log: {e}")),
@@ -452,8 +715,14 @@ fn run_agent_timeout(
     };
     command
         .current_dir(cwd)
+        .stdin(Stdio::null())
         .stdout(Stdio::from(log_file))
         .stderr(Stdio::from(log_err));
+    sanitize_agent_command(&mut command, cwd);
+    // set after sanitizing: inherited KUMO_* vars are stripped, these two are intentional
+    command
+        .env("KUMO_PROMPT", prompt)
+        .env("KUMO_PROMPT_FILE", &pf);
     match command.spawn() {
         Ok(mut child) => {
             let start = Instant::now();
@@ -578,6 +847,7 @@ pub fn run_dream(cfg: &Config, opts: DreamOptions, lang: Lang) -> Result<DreamRe
                 idea.source
             );
         }
+        log("dry run complete — nothing was executed");
         let day_dir = Config::home_path("dreams").join(Local::now().format("%Y-%m-%d").to_string());
         return Ok(DreamResult {
             day_dir,
@@ -663,10 +933,11 @@ pub fn run_dream(cfg: &Config, opts: DreamOptions, lang: Lang) -> Result<DreamRe
             .map(|(i, p)| format!("{}. {p}", i + 1))
             .collect::<Vec<_>>()
             .join("\n");
-        std::fs::write(
-            folder.join("PROMPT.md"),
-            format!("{}\n\n## Plan\n{}\n", task.prompt, plan_md),
-        )?;
+        let safe_prompt = format!(
+            "{}\n\n## Plan\n{}\n{}\n",
+            task.prompt, plan_md, DREAM_SAFETY_RULES
+        );
+        std::fs::write(folder.join("PROMPT.md"), &safe_prompt)?;
         std::fs::write(
             folder.join("NOTES.md"),
             format!("# NOTES — {}\n\n- [ ] started\n", task.title),
@@ -679,9 +950,23 @@ pub fn run_dream(cfg: &Config, opts: DreamOptions, lang: Lang) -> Result<DreamRe
             folder.display()
         ));
         if let Some(cmd) = &agent_cmd {
-            let prompt = format!("{}\n\n## Plan\n{}\n", task.prompt, plan_md);
-            let (status, detail) =
-                run_agent_timeout(cmd, &prompt, &folder, &folder.join("agent.log"), timeout);
+            // never give one task more time than what is left of tonight's budget
+            let mut effective_timeout = timeout;
+            if let Some(dl) = deadline {
+                let remaining = dl.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    log(tr(lang, "dream.budget_spent"));
+                    break;
+                }
+                effective_timeout = effective_timeout.min(remaining);
+            }
+            let (status, detail) = run_agent_timeout(
+                cmd,
+                &safe_prompt,
+                &folder,
+                &folder.join("agent.log"),
+                effective_timeout,
+            );
             task.status = status.clone();
             std::fs::write(
                 folder.join("DONE.md"),
@@ -728,6 +1013,19 @@ pub fn run_dream(cfg: &Config, opts: DreamOptions, lang: Lang) -> Result<DreamRe
     })
 }
 
+fn git_commit_count(folder: &Path) -> usize {
+    Command::new("git")
+        .args(["rev-list", "--count", "HEAD"])
+        .current_dir(folder)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+}
+
 fn render_report(
     day: &str,
     tasks: &[Task],
@@ -750,8 +1048,13 @@ fn render_report(
         ));
     }
     for (i, t) in tasks.iter().enumerate() {
+        let commits = if t.folder.is_empty() {
+            0
+        } else {
+            git_commit_count(Path::new(&t.folder))
+        };
         out.push_str(&format!(
-            "## {}. {} — `{}`\n\n- **{}**: {}\n- **{}**: {}\n- **{}**: {}\n\n",
+            "## {}. {} — `{}`\n\n- **{}**: {}\n- **{}**: {}\n- **{}**: {}\n- **{}**: {}\n\n",
             i + 1,
             t.title,
             t.status,
@@ -760,7 +1063,13 @@ fn render_report(
             if lang.is_fa() { "پوشه" } else { "folder" },
             t.folder,
             if lang.is_fa() { "منبع" } else { "source" },
-            t.source
+            t.source,
+            if lang.is_fa() {
+                "کامیت‌های محلی"
+            } else {
+                "local checkpoints"
+            },
+            commits
         ));
         if !t.plan.is_empty() {
             out.push_str(if lang.is_fa() {
@@ -813,6 +1122,68 @@ mod tests {
         assert_eq!(parse_duration("1h30m").unwrap().as_secs(), 5400);
         assert!(parse_duration("nope").is_err());
         assert_eq!(slugify("Add a dark mode!"), "add-a-dark-mode");
+    }
+    #[test]
+    fn prompt_substitution_is_shell_quote_aware_and_never_inlines_text() {
+        assert_eq!(
+            substitute_prompt_placeholders("claude -p \"{prompt}\""),
+            "claude -p \"${KUMO_PROMPT}\""
+        );
+        assert_eq!(
+            substitute_prompt_placeholders("claude -p {prompt}"),
+            "claude -p \"${KUMO_PROMPT}\""
+        );
+        assert_eq!(
+            substitute_prompt_placeholders("agent --prompt={prompt} --verbose"),
+            "agent --prompt=\"${KUMO_PROMPT}\" --verbose"
+        );
+        assert_eq!(
+            substitute_prompt_placeholders("agent --file '{prompt_file}'"),
+            "agent --file ''\"${KUMO_PROMPT_FILE}\"''"
+        );
+        assert_eq!(
+            substitute_prompt_placeholders("codex exec"),
+            "codex exec \"${KUMO_PROMPT}\""
+        );
+        // both placeholders, prefix inside double quotes
+        assert_eq!(
+            substitute_prompt_placeholders("run \"read {prompt_file}: {prompt}\""),
+            "run \"read ${KUMO_PROMPT_FILE}: ${KUMO_PROMPT}\""
+        );
+    }
+    #[test]
+    fn env_sanitizer_strips_tokens_and_keeps_vendor_llm_auth() {
+        assert!(should_strip_env("KUMO_API_KEY"));
+        assert!(should_strip_env("GH_TOKEN"));
+        assert!(should_strip_env("GITHUB_TOKEN"));
+        assert!(should_strip_env("AWS_SECRET_ACCESS_KEY"));
+        assert!(should_strip_env("MY_SERVICE_TOKEN"));
+        assert!(should_strip_env("DB_PASSWORD"));
+        assert!(!should_strip_env("ANTHROPIC_API_KEY"));
+        assert!(!should_strip_env("OPENAI_API_KEY"));
+        assert!(!should_strip_env("PATH"));
+        assert!(!should_strip_env("HOME"));
+    }
+    #[test]
+    fn mines_code_todos_and_skips_build_dirs() {
+        let dir = std::env::temp_dir().join(format!("kumo-dream-code-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("target/debug")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "// TODO: add epub export support\nfn main() {}\n// FIXME: handle rotated bubbles\n// docs: markers like \"TODO:\" or 'FIXME(' are ignored\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("target/debug/x.rs"), "// TODO: must be ignored\n").unwrap();
+        let mut out = Vec::new();
+        let mut seen = HashMap::new();
+        mine_code_todos(&dir, &mut out, &mut seen);
+        assert_eq!(out.len(), 2);
+        assert!(out
+            .iter()
+            .any(|i| i.title.contains("add epub export support")));
+        assert!(!out.iter().any(|i| i.title.contains("must be ignored")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn scans_todo_lines() {

@@ -19,6 +19,8 @@ vision_max_side = 1100
 [style]
 tone = "colloquial"
 review = false
+# If a line overflows its bubble even at the minimum font size, ask AI for a shorter phrasing once
+auto_shorten = true
 # Extra series-specific style rules (list of strings)
 extra_rules = []
 # Glossary applied to every translation (source = target)
@@ -30,10 +32,6 @@ extra_rules = []
 quality = 92
 max_width = 900
 end_page = true
-# Optional custom fonts (family names). Empty = bundled fonts.
-font_normal = ""
-font_display = ""
-font_nastaliq = ""
 
 [branding]
 team_name = "KUMO"

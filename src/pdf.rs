@@ -1,10 +1,14 @@
-//! PDF packaging (JPEG pages, split long webtoon strips) and CBZ packaging.
+//! PDF packaging (JPEG pages, split long webtoon strips), CBZ packaging with ComicInfo.xml,
+//! Unicode metadata and crash-safe atomic writes.
 
 use anyhow::{Context, Result};
 use image::RgbaImage;
 use std::io::Write;
 use std::path::Path;
 
+use crate::util::{commit_tmp, temp_sibling, xml_escape};
+
+#[derive(Clone)]
 pub struct JpegPage {
     pub width: u32,
     pub height: u32,
@@ -30,37 +34,78 @@ pub fn encode_jpeg(img: &RgbaImage, quality: u8) -> Result<JpegPage> {
     })
 }
 
+/// UTF-16BE hex string for PDF text strings (supports Persian titles).
+pub fn pdf_hex_string(s: &str) -> String {
+    let mut hex = String::from("<FEFF");
+    for u in s.encode_utf16() {
+        hex.push_str(&format!("{u:04X}"));
+    }
+    hex.push('>');
+    hex
+}
+
+/// Write a JPEG-page PDF. Long pages are split across multiple PDF pages (webtoon-friendly).
+#[allow(dead_code)]
 pub fn write_pdf(path: &Path, pages: &[JpegPage], title: &str) -> Result<()> {
-    let enc = |s: &str| s.as_bytes().to_vec();
-    let mut parts: Vec<Vec<u8>> = Vec::new();
-    parts.push(b"%PDF-1.4\n".to_vec());
-    parts.push(vec![b'%', 0xe2, 0xe3, 0xcf, 0xd3, b'\n']);
-    let mut offset: u64 = parts.iter().map(|p| p.len() as u64).sum();
+    let refs: Vec<&JpegPage> = pages.iter().collect();
+    write_pdf_refs(path, &refs, title, 1100.0)
+}
+
+/// Borrowing variant so the pipeline does not have to duplicate every page buffer.
+/// `max_width` is the maximum PDF page width in points (cfg.render.max_width).
+pub fn write_pdf_refs(path: &Path, pages: &[&JpegPage], title: &str, max_width: f32) -> Result<()> {
+    let tmp = temp_sibling(path);
+    if let Some(parent) = tmp.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let mut f =
+        std::fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+    let mut offset: u64 = 0;
+    let write = |f: &mut std::fs::File, offset: &mut u64, b: &[u8]| -> Result<()> {
+        f.write_all(b)?;
+        *offset += b.len() as u64;
+        Ok(())
+    };
+    write(&mut f, &mut offset, b"%PDF-1.4\n")?;
+    write(&mut f, &mut offset, &[b'%', 0xe2, 0xe3, 0xcf, 0xd3, b'\n'])?;
     let mut offsets: Vec<(usize, u64)> = Vec::new();
     let mut next_obj = 4usize;
-    let mut obj_bufs: Vec<(usize, Vec<u8>)> = Vec::new();
-
-    let make_obj =
-        |no: usize, dict: &str, stream: Option<&[u8]>, out: &mut Vec<(usize, Vec<u8>)>| {
-            let mut b = Vec::new();
-            b.extend_from_slice(format!("{no} 0 obj\n{dict}\n").as_bytes());
-            if let Some(s) = stream {
-                b.extend_from_slice(b"stream\n");
-                b.extend_from_slice(s);
-                b.extend_from_slice(b"\nendstream\n");
-            }
-            b.extend_from_slice(b"endobj\n");
-            out.push((no, b));
-        };
-
     let mut kids: Vec<usize> = Vec::new();
     const MAX_H: f32 = 12000.0;
+
+    let emit = |f: &mut std::fs::File,
+                offset: &mut u64,
+                no: usize,
+                dict: &str,
+                stream: Option<&[u8]>,
+                offsets: &mut Vec<(usize, u64)>|
+     -> Result<()> {
+        offsets.push((no, *offset));
+        write(f, offset, format!("{no} 0 obj\n{dict}\n").as_bytes())?;
+        if let Some(s) = stream {
+            write(f, offset, b"stream\n")?;
+            write(f, offset, s)?;
+            write(f, offset, b"\nendstream\n")?;
+        }
+        write(f, offset, b"endobj\n")?;
+        Ok(())
+    };
+
     for p in pages {
         let img_no = next_obj;
         next_obj += 1;
         let dict = format!("<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>", p.width, p.height, p.jpeg.len());
-        make_obj(img_no, &dict, Some(&p.jpeg), &mut obj_bufs);
-        let s = (0.75f32).min(1100.0 / p.width as f32);
+        emit(
+            &mut f,
+            &mut offset,
+            img_no,
+            &dict,
+            Some(&p.jpeg),
+            &mut offsets,
+        )?;
+        let s = (0.75f32).min(max_width.clamp(200.0, 4000.0) / p.width as f32);
         let pw = p.width as f32 * s;
         let ph = p.height as f32 * s;
         let mut off = 0.0f32;
@@ -71,13 +116,15 @@ pub fn write_pdf(path: &Path, pages: &[JpegPage], title: &str) -> Result<()> {
             let cont_no = next_obj;
             next_obj += 1;
             let cs = format!("q {pw:.2} 0 0 {ph:.2} 0 {:.2} cm /Im0 Do Q", sh + off - ph);
-            make_obj(
+            emit(
+                &mut f,
+                &mut offset,
                 cont_no,
                 &format!("<< /Length {} >>", cs.len()),
                 Some(cs.as_bytes()),
-                &mut obj_bufs,
-            );
-            make_obj(page_no, &format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {sh:.2}] /Resources << /XObject << /Im0 {img_no} 0 R >> >> /Contents {cont_no} 0 R >>"), None, &mut obj_bufs);
+                &mut offsets,
+            )?;
+            emit(&mut f, &mut offset, page_no, &format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {sh:.2}] /Resources << /XObject << /Im0 {img_no} 0 R >> >> /Contents {cont_no} 0 R >>"), None, &mut offsets)?;
             kids.push(page_no);
             off += sh;
             if off >= ph - 0.5 {
@@ -90,59 +137,40 @@ pub fn write_pdf(path: &Path, pages: &[JpegPage], title: &str) -> Result<()> {
         .map(|k| format!("{k} 0 R"))
         .collect::<Vec<_>>()
         .join(" ");
-    make_obj(
+    emit(
+        &mut f,
+        &mut offset,
         2,
         &format!(
             "<< /Type /Pages /Kids [{kids_str}] /Count {} >>",
             kids.len()
         ),
         None,
-        &mut obj_bufs,
-    );
-    make_obj(
+        &mut offsets,
+    )?;
+    emit(
+        &mut f,
+        &mut offset,
         1,
         "<< /Type /Catalog /Pages 2 0 R /PageLayout /OneColumn >>",
         None,
-        &mut obj_bufs,
-    );
-    let mut hex = String::from("FEFF");
-    for ch in title.chars() {
-        for u in ch
-            .encode_utf16(&mut [0u16; 2])
-            .iter()
-            .take_while(|&&x| x != 0)
-        {
-            hex.push_str(&format!("{:04X}", u));
-        }
-    }
-    let _ = hex; // keep title safely ASCII in Info
-    let safe_title: String = title
-        .chars()
-        .map(|c| {
-            if c.is_ascii_graphic() || c == ' ' {
-                c
-            } else {
-                '?'
-            }
-        })
-        .collect();
-    make_obj(
+        &mut offsets,
+    )?;
+    emit(
+        &mut f,
+        &mut offset,
         3,
         &format!(
-            "<< /Title ({}) /Creator (KUMO) /Producer (KUMO Studio) >>",
-            safe_title.replace('(', "\\(").replace(')', "\\)")
+            "<< /Title {} /Creator (KUMO) /Producer (KUMO Studio {}) /Subject {} >>",
+            pdf_hex_string(title),
+            env!("CARGO_PKG_VERSION"),
+            pdf_hex_string("Manga / manhwa translation")
         ),
         None,
-        &mut obj_bufs,
-    );
-    let _ = enc;
+        &mut offsets,
+    )?;
 
-    obj_bufs.sort_by_key(|(n, _)| *n);
-    for (no, buf) in obj_bufs {
-        offsets.push((no, offset));
-        offset += buf.len() as u64;
-        parts.push(buf);
-    }
+    offsets.sort_by_key(|(n, _)| *n);
     let xref = offset;
     let max_obj = offsets.iter().map(|(n, _)| *n).max().unwrap_or(3);
     let mut x = format!("xref\n0 {}\n0000000000 65535 f \n", max_obj + 1);
@@ -153,32 +181,86 @@ pub fn write_pdf(path: &Path, pages: &[JpegPage], title: &str) -> Result<()> {
             None => x.push_str("0000000000 65535 f \n"),
         }
     }
-    parts.push(x.into_bytes());
-    parts.push(
+    write(&mut f, &mut offset, x.as_bytes())?;
+    write(
+        &mut f,
+        &mut offset,
         format!(
             "trailer\n<< /Size {} /Root 1 0 R /Info 3 0 R >>\nstartxref\n{xref}\n%%EOF\n",
             max_obj + 1
         )
-        .into_bytes(),
-    );
-    let mut f =
-        std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
-    for p in parts {
-        f.write_all(&p)?;
-    }
+        .as_bytes(),
+    )?;
+    drop(f);
+    commit_tmp(&tmp, path)?;
     Ok(())
 }
 
-pub fn write_cbz(path: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
-    let f = std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
+/// Comic metadata for CBZ readers (Komga, Kavita, Tachiyomi, Paperback, ...).
+#[derive(Debug, Clone, Default)]
+pub struct ComicInfo {
+    pub title: String,
+    pub series: String,
+    pub number: Option<String>,
+    pub language: String,
+    pub writer: Option<String>,
+    pub page_count: usize,
+}
+
+impl ComicInfo {
+    pub fn to_xml(&self) -> String {
+        let mut x = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<ComicInfo xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n");
+        let tags: [(&str, String); 7] = [
+            ("Title", self.title.clone()),
+            ("Series", self.series.clone()),
+            ("Number", self.number.clone().unwrap_or_default()),
+            ("Summary", "Translated and typeset with KUMO Studio".into()),
+            ("LanguageISO", self.language.clone()),
+            ("PageCount", self.page_count.to_string()),
+            ("Manga", "YesAndRightToLeft".into()),
+        ];
+        for (tag, val) in tags {
+            if !val.is_empty() {
+                x.push_str(&format!("  <{tag}>{}</{tag}>\n", xml_escape(&val)));
+            }
+        }
+        if let Some(w) = &self.writer {
+            if !w.trim().is_empty() {
+                x.push_str(&format!("  <Writer>{}</Writer>\n", xml_escape(w)));
+            }
+        }
+        x.push_str("</ComicInfo>\n");
+        x
+    }
+}
+
+pub fn write_cbz_with_info(
+    path: &Path,
+    files: &[(String, Vec<u8>)],
+    info: Option<&ComicInfo>,
+) -> Result<()> {
+    let tmp = temp_sibling(path);
+    if let Some(parent) = tmp.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let f = std::fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
     let mut zip = zip::ZipWriter::new(f);
     let opts =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    if let Some(ci) = info {
+        zip.start_file("ComicInfo.xml", opts)?;
+        zip.write_all(ci.to_xml().as_bytes())?;
+    }
     for (name, data) in files {
-        zip.start_file(name.as_str(), opts)?;
+        // never let callers inject archive paths
+        let safe = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        zip.start_file(safe, opts)?;
         zip.write_all(data)?;
     }
     zip.finish()?;
+    commit_tmp(&tmp, path)?;
     Ok(())
 }
 
@@ -199,15 +281,54 @@ mod tests {
                 height: jp.height,
                 jpeg: jp.jpeg.clone(),
             }],
-            "Test",
+            "تست کومو",
         )
         .unwrap();
         let bytes = std::fs::read(&pdf).unwrap();
         assert!(bytes.starts_with(b"%PDF-1.4"));
         assert!(bytes.ends_with(b"%%EOF\n"));
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("/Title <FEFF")); // unicode title preserved
         let cbz = dir.join("t.cbz");
-        write_cbz(&cbz, &[("001.jpg".into(), jp.jpeg)]).unwrap();
-        assert!(cbz.metadata().unwrap().len() > 100);
+        let info = ComicInfo {
+            title: "Ch 1".into(),
+            series: "Test & Series".into(),
+            number: Some("1".into()),
+            language: "fa".into(),
+            writer: None,
+            page_count: 1,
+        };
+        write_cbz_with_info(&cbz, &[("001.jpg".into(), jp.jpeg.clone())], Some(&info)).unwrap();
+        let f = std::fs::File::open(&cbz).unwrap();
+        let mut z = zip::ZipArchive::new(f).unwrap();
+        let mut xml = String::new();
+        use std::io::Read;
+        z.by_name("ComicInfo.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(xml.contains("<Series>Test &amp; Series</Series>"));
+        assert!(xml.contains("<LanguageISO>fa</LanguageISO>"));
+        assert!(xml.contains("<Manga>YesAndRightToLeft</Manga>"));
+        // custom page width changes the MediaBox width
+        let narrow = dir.join("narrow.pdf");
+        write_pdf_refs(
+            &narrow,
+            &[&JpegPage {
+                // a wide page must be capped at max_width (512 * 0.625 = 320 pt)
+                width: 512,
+                height: jp.height,
+                jpeg: jp.jpeg.clone(),
+            }],
+            "x",
+            320.0,
+        )
+        .unwrap();
+        let nt = String::from_utf8_lossy(&std::fs::read(&narrow).unwrap()).to_string();
+        assert!(
+            nt.contains("/MediaBox [0 0 320.00"),
+            "max width must be honoured: {nt}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
