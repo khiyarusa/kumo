@@ -117,6 +117,11 @@ fn contains_source_term(hay: &str, term: &str) -> bool {
     false
 }
 
+/// True when the text contains Persian or Arabic-Indic digits (used for stat-only system lines).
+fn has_fa_digits(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, '۰'..='۹' | '٠'..='٩'))
+}
+
 /// Convert Persian/Arabic-Indic digits to ASCII for numeric comparisons.
 fn ascii_digits(s: &str) -> String {
     s.chars()
@@ -188,7 +193,11 @@ pub fn check_bubbles_with(
                     src.chars().take(40).collect::<String>()
                 ),
             });
-        } else if fa && src_alpha >= 2 && persian_chars(tr) == 0 {
+        } else if fa
+            && src_alpha >= 2
+            && persian_chars(tr) == 0
+            && !(kind == "system" && has_fa_digits(tr))
+        {
             issues.push(QaIssue {
                 index: i,
                 kind: "untranslated".into(),
@@ -615,6 +624,25 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn system_stat_lines_with_persian_digits_are_not_untranslated() {
+        let cfg = Config::default();
+        // A stat-only system line has no Persian letters, but it is translated when its
+        // numbers are in Persian digits and the HP/MP label stays Latin.
+        let ok = vec![bubble("[MP : 109,433]", "[MP: ۱۰۹٬۴۳۳]", "system")];
+        assert!(check_bubbles(&ok, &cfg).is_empty());
+        // Still identical to the source / no Persian digits -> flagged.
+        let bad = vec![bubble("[MP : 109,433]", "[MP : 109,433]", "system")];
+        assert!(check_bubbles(&bad, &cfg)
+            .iter()
+            .any(|i| i.kind == "untranslated"));
+        // A spoken line with no Persian letters is still flagged even if it has digits.
+        let speech = vec![bubble("I have 31 apples.", "31", "speech")];
+        assert!(check_bubbles(&speech, &cfg)
+            .iter()
+            .any(|i| i.kind == "untranslated"));
+    }
+
     #[test]
     fn glossary_source_matching_respects_word_boundaries() {
         let mut cfg = Config::default();

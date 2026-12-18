@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.1 — 2026-12-18
+
+- **QA fix**: stat-only system lines whose translation has Persian digits and Latin HP/MP labels (e.g. `[MP : 109,433]` → `[MP: ۱۰۹٬۴۳۳]`) are no longer misreported as `untranslated`. Genuine untranslated speech and unchanged sources are still flagged; added regression tests.
+
 ## v0.5.0 — 2026-12-18
 
 **Translation quality at the ceiling**
