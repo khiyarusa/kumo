@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.2 — 2026-12-18
+
+**Render engine: clean tight/glowing lettering + readable system panels**
+- **Lettering cleaner rewritten**: the mask now uses distance from the dominant paper/panel colour (not just local blur), so thick/glowing glyph interiors no longer survive as ghosts; the border-touching blob rejection was removed (tight OCR/vision boxes previously rejected whole text lines); erased pixels are filled by row/column interpolation (or flattened to the paper colour for dense masks) and dilated 5px to swallow glow/antialiasing. No ghost text, no flat black blobs on gradient panels.
+- **System/status panels**: allow up to 18 wrapped lines instead of 6, so multi-paragraph system windows pick a readable font size (ch. 130 panel went from 8px overflow to a clean readable layout).
+- Regression test `cleans_tight_bold_lettering_without_ghosts` covering thick fills and border-touching glyphs.
+
 ## v0.5.1 — 2026-12-18
 
 - **QA fix**: stat-only system lines whose translation has Persian digits and Latin HP/MP labels (e.g. `[MP : 109,433]` → `[MP: ۱۰۹٬۴۳۳]`) are no longer misreported as `untranslated`. Genuine untranslated speech and unchanged sources are still flagged; added regression tests.

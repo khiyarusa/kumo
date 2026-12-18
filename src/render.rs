@@ -107,8 +107,8 @@ pub fn clean_text_region_with_bg(img: &mut RgbaImage, r: Rect, bg_hint: Option<[
     let ox = (x0 - cx0) as usize;
     let oy = (y0 - cy0) as usize;
     let bg = bg_hint.unwrap_or_else(|| dominant_color(img, r));
-    let inset_x = (bw / 40).clamp(2, 6);
-    let inset_y = (bh / 40).clamp(2, 6);
+    let inset_x = (bw / 60).clamp(1, 4);
+    let inset_y = (bh / 60).clamp(1, 4);
     let mut mask = vec![false; bw * bh];
     let mut masked_n = 0usize;
     for yy in inset_y..bh.saturating_sub(inset_y) {
@@ -119,12 +119,14 @@ pub fn clean_text_region_with_bg(img: &mut RgbaImage, r: Rect, bg_hint: Option<[
                 .abs()
                 .max((p[1] as i32 - b[1] as i32).abs())
                 .max((p[2] as i32 - b[2] as i32).abs());
-            // text strokes differ sharply from their local background and/or from the flat bubble paper
+            // text strokes differ from the flat bubble paper or from their local background.
+            // The dominant-colour test is essential for thick / glowing lettering whose
+            // interiors match the local blur (the old blur-only test left ghosts inside glyphs).
             let ddom = (p[0] as i32 - bg[0] as i32)
                 .abs()
                 .max((p[1] as i32 - bg[1] as i32).abs())
                 .max((p[2] as i32 - bg[2] as i32).abs());
-            if dblur > 36 || (ddom > 55 && dblur > 20) {
+            if ddom > 22 || dblur > 36 {
                 mask[yy * bw + xx] = true;
                 masked_n += 1;
             }
@@ -169,16 +171,10 @@ pub fn clean_text_region_with_bg(img: &mut RgbaImage, r: Rect, bg_hint: Option<[
                 }
             }
         }
-        let touch = comp.iter().any(|&ix| {
-            let xx = (ix % bw) as i32;
-            let yy = (ix / bw) as i32;
-            xx <= inset_x as i32 + 1
-                || yy <= inset_y as i32 + 1
-                || xx + inset_x as i32 + 1 >= bw as i32
-                || yy + inset_y as i32 + 1 >= bh as i32
-        });
-        // large blobs hugging the box border are artwork/outline, not lettering
-        if comp.len() >= 3 && !(touch && comp.len() > 40) {
+        // OCR / vision boxes hug the lettering tightly, so glyph components often reach the
+        // sampled border. Do not discard border-touching blobs as "artwork" — that rejected
+        // the whole text line in tight bubbles and left the original lettering on screen.
+        if comp.len() >= 3 {
             for ix in comp {
                 mask2[ix] = true;
             }
@@ -188,9 +184,9 @@ pub fn clean_text_region_with_bg(img: &mut RgbaImage, r: Rect, bg_hint: Option<[
     if !mask.iter().any(|&m| m) {
         return;
     }
-    // dilate 2px
+    // dilate 5px so soft glow / antialiasing around lettering is erased too
     let mut dil = mask.clone();
-    for _ in 0..2 {
+    for _ in 0..5 {
         let prev = dil.clone();
         for yy in 1..bh.saturating_sub(1) {
             for xx in 1..bw.saturating_sub(1) {
@@ -227,30 +223,146 @@ pub fn clean_text_region_with_bg(img: &mut RgbaImage, r: Rect, bg_hint: Option<[
         let p = img.get_pixel((x0 + xx as i32) as u32, (y0 + yy as i32) as u32);
         [p[0], p[1], p[2], p[3]]
     };
+    // Very dense masks (bold/glowing lettering filling most of the box) are flattened to the
+    // dominant paper colour, matching the legacy scanlation cleaner and avoiding any glow ghost.
+    let density = masked.len() as f32 / (bw * bh).max(1) as f32;
+    if density > 0.60 {
+        for yy in 0..bh {
+            for xx in 0..bw {
+                *img.get_pixel_mut((x0 + xx as i32) as u32, (y0 + yy as i32) as u32) =
+                    Rgba([bg[0], bg[1], bg[2], 255]);
+            }
+        }
+        return;
+    }
+    // Fill erased pixels from their surrounding colours: linear interpolation along rows and
+    // columns (averaged) plus a few smoothing passes. This removes the lettering AND its glow
+    // while preserving smooth paper/panel gradients — no flat blobs and no leftover ghost.
     let mut pixels: Vec<[u8; 4]> = (0..bw * bh).map(|i| read_px(i % bw, i / bw)).collect();
+    let bg_px = [bg[0], bg[1], bg[2], 255u8];
+    let mut h_est: Vec<Option<[f32; 3]>> = vec![None; bw * bh];
+    let mut v_est: Vec<Option<[f32; 3]>> = vec![None; bw * bh];
+    for y in 0..bh {
+        let mut x = 0usize;
+        while x < bw {
+            if !dil[y * bw + x] {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < bw && dil[y * bw + x] {
+                x += 1;
+            }
+            let end = x;
+            let left = if start > 0 {
+                Some(pixels[y * bw + start - 1])
+            } else {
+                None
+            };
+            let right = if end < bw {
+                Some(pixels[y * bw + end])
+            } else {
+                None
+            };
+            let (lc, rc) = match (left, right) {
+                (Some(l), Some(r)) => (l, r),
+                (Some(l), None) => (l, l),
+                (None, Some(r)) => (r, r),
+                (None, None) => continue,
+            };
+            let span = (end - start + 1) as f32;
+            for (k, xx) in (start..end).enumerate() {
+                let t = (k as f32 + 1.0) / span;
+                h_est[y * bw + xx] = Some([
+                    lc[0] as f32 * (1.0 - t) + rc[0] as f32 * t,
+                    lc[1] as f32 * (1.0 - t) + rc[1] as f32 * t,
+                    lc[2] as f32 * (1.0 - t) + rc[2] as f32 * t,
+                ]);
+            }
+        }
+    }
+    for x in 0..bw {
+        let mut y = 0usize;
+        while y < bh {
+            if !dil[y * bw + x] {
+                y += 1;
+                continue;
+            }
+            let start = y;
+            while y < bh && dil[y * bw + x] {
+                y += 1;
+            }
+            let end = y;
+            let top = if start > 0 {
+                Some(pixels[(start - 1) * bw + x])
+            } else {
+                None
+            };
+            let bot = if end < bh {
+                Some(pixels[end * bw + x])
+            } else {
+                None
+            };
+            let (tc, bc) = match (top, bot) {
+                (Some(t), Some(b)) => (t, b),
+                (Some(t), None) => (t, t),
+                (None, Some(b)) => (b, b),
+                (None, None) => continue,
+            };
+            let span = (end - start + 1) as f32;
+            for (k, yy) in (start..end).enumerate() {
+                let t = (k as f32 + 1.0) / span;
+                v_est[yy * bw + x] = Some([
+                    tc[0] as f32 * (1.0 - t) + bc[0] as f32 * t,
+                    tc[1] as f32 * (1.0 - t) + bc[1] as f32 * t,
+                    tc[2] as f32 * (1.0 - t) + bc[2] as f32 * t,
+                ]);
+            }
+        }
+    }
+    for &idx in &masked {
+        let c = match (h_est[idx], v_est[idx]) {
+            (Some(h), Some(v)) => [
+                ((h[0] + v[0]) * 0.5).round() as u8,
+                ((h[1] + v[1]) * 0.5).round() as u8,
+                ((h[2] + v[2]) * 0.5).round() as u8,
+                255,
+            ],
+            (Some(h), None) => [
+                h[0].round() as u8,
+                h[1].round() as u8,
+                h[2].round() as u8,
+                255,
+            ],
+            (None, Some(v)) => [
+                v[0].round() as u8,
+                v[1].round() as u8,
+                v[2].round() as u8,
+                255,
+            ],
+            (None, None) => bg_px,
+        };
+        pixels[idx] = c;
+    }
     let mut next = pixels.clone();
-    let valid: Vec<bool> = dil.iter().map(|&m| !m).collect();
-    for _pass in 0..28 {
+    for _pass in 0..6 {
         next.copy_from_slice(&pixels);
         for &idx in &masked {
             let xx = (idx % bw) as i32;
             let yy = (idx / bw) as i32;
-            if xx <= 0 || yy <= 0 || xx + 1 >= bw as i32 || yy + 1 >= bh as i32 {
-                continue;
-            }
             let mut sum = [0u32; 4];
             let mut n = 0u32;
             for dy in -1i32..=1 {
-                let ny = (yy + dy) as usize;
                 for dx in -1i32..=1 {
                     if dx == 0 && dy == 0 {
                         continue;
                     }
-                    let ni = ny * bw + (xx + dx) as usize;
-                    if !valid[ni] {
+                    let nx = xx + dx;
+                    let ny = yy + dy;
+                    if nx < 0 || ny < 0 || nx >= bw as i32 || ny >= bh as i32 {
                         continue;
                     }
-                    let q = pixels[ni];
+                    let q = pixels[ny as usize * bw + nx as usize];
                     sum[0] += q[0] as u32;
                     sum[1] += q[1] as u32;
                     sum[2] += q[2] as u32;
@@ -259,10 +371,8 @@ pub fn clean_text_region_with_bg(img: &mut RgbaImage, r: Rect, bg_hint: Option<[
                 }
             }
             if n > 0 {
-                let avg = |s: u32| s.checked_div(n).unwrap_or(0) as u8;
+                let avg = |s: u32| (s / n) as u8;
                 next[idx] = [avg(sum[0]), avg(sum[1]), avg(sum[2]), avg(sum[3])];
-            } else {
-                next[idx] = [bg[0], bg[1], bg[2], 255];
             }
         }
         std::mem::swap(&mut pixels, &mut next);
@@ -545,7 +655,8 @@ pub fn render_page(
                     } else {
                         [226u8, 240, 255, 255]
                     },
-                    6,
+                    // system/status panels can hold a title plus several paragraphs
+                    18,
                     false,
                 ),
                 Style::Shout => (
@@ -1034,6 +1145,54 @@ pub fn aura_background(w: u32, h: u32) -> RgbaImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cleans_tight_bold_lettering_without_ghosts() {
+        // dark bubble with thick yellow lettering filling most of a tight box
+        let mut img = RgbaImage::from_pixel(140, 90, Rgba([18, 16, 8, 255]));
+        for y in 16..74 {
+            for x in 14..126 {
+                *img.get_pixel_mut(x, y) = Rgba([240, 196, 60, 255]);
+            }
+        }
+        clean_text_region_with_bg(
+            &mut img,
+            Rect {
+                x: 10.0,
+                y: 12.0,
+                w: 120.0,
+                h: 66.0,
+            },
+            Some([18, 16, 8]),
+        );
+        let p = img.get_pixel(70, 45);
+        assert!(
+            p[0] < 80 && p[1] < 80,
+            "thick lettering interior must be erased, got {p:?}"
+        );
+        // glyph touching the sampled border of a tight box must still be erased
+        let mut img2 = RgbaImage::from_pixel(140, 70, Rgba([245, 245, 248, 255]));
+        for y in 12..58 {
+            for x in 40..52 {
+                *img2.get_pixel_mut(x, y) = Rgba([20, 20, 20, 255]);
+            }
+        }
+        clean_text_region_with_bg(
+            &mut img2,
+            Rect {
+                x: 14.0,
+                y: 12.0,
+                w: 112.0,
+                h: 46.0,
+            },
+            Some([245, 245, 248]),
+        );
+        let q = img2.get_pixel(46, 35);
+        assert!(
+            q[0] > 180,
+            "border-touching glyph must be erased, got {q:?}"
+        );
+    }
+
     #[test]
     fn dominant_colour_and_plate() {
         let mut img = RgbaImage::from_pixel(60, 60, Rgba([240, 240, 245, 255]));
