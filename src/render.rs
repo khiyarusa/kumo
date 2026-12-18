@@ -72,7 +72,13 @@ pub fn dominant_color(img: &RgbaImage, r: Rect) -> [u8; 3] {
 
 /// Erase original lettering inside rect using a local blurred-background estimate + stroke mask + diffusion inpaint.
 /// Keeps bubble outlines and artwork corners intact (no rectangular white patches).
+#[cfg(test)]
 pub fn clean_text_region(img: &mut RgbaImage, r: Rect) {
+    clean_text_region_with_bg(img, r, None);
+}
+
+/// Same as `clean_text_region` but optionally reuses a previously measured dominant colour.
+pub fn clean_text_region_with_bg(img: &mut RgbaImage, r: Rect, bg_hint: Option<[u8; 3]>) {
     let (iw, ih) = (img.width() as i32, img.height() as i32);
     let x0 = (r.x as i32).clamp(0, iw);
     let y0 = (r.y as i32).clamp(0, ih);
@@ -100,7 +106,7 @@ pub fn clean_text_region(img: &mut RgbaImage, r: Rect) {
     let (bw, bh) = ((x1 - x0) as usize, (y1 - y0) as usize);
     let ox = (x0 - cx0) as usize;
     let oy = (y0 - cy0) as usize;
-    let bg = dominant_color(img, r);
+    let bg = bg_hint.unwrap_or_else(|| dominant_color(img, r));
     let inset_x = (bw / 40).clamp(2, 6);
     let inset_y = (bh / 40).clamp(2, 6);
     let mut mask = vec![false; bw * bh];
@@ -337,7 +343,14 @@ pub fn draw_plate(img: &mut RgbaImage, r: Rect, pad: f32) {
 
 /// Fraction of sampled pixels inside `r` that differ strongly from the dominant colour.
 /// Used to decide when text needs a contrast halo on busy artwork.
+#[allow(dead_code)]
 pub fn region_busy(img: &RgbaImage, r: Rect) -> f32 {
+    let bg = dominant_color(img, r);
+    region_busy_with_bg(img, r, bg)
+}
+
+/// Busyness measurement using an already known dominant colour (avoids a second rect scan).
+pub fn region_busy_with_bg(img: &RgbaImage, r: Rect, bg: [u8; 3]) -> f32 {
     let (iw, ih) = (img.width() as i32, img.height() as i32);
     let x0 = (r.x as i32).clamp(0, iw);
     let y0 = (r.y as i32).clamp(0, ih);
@@ -346,7 +359,6 @@ pub fn region_busy(img: &RgbaImage, r: Rect) -> f32 {
     if x1 <= x0 || y1 <= y0 {
         return 0.0;
     }
-    let bg = dominant_color(img, r);
     let step = ((x1 - x0).min(y1 - y0) / 36).clamp(2, 8);
     let mut total = 0u32;
     let mut busy = 0u32;
@@ -508,7 +520,7 @@ pub fn render_page(
         let (family, weight, line_factor, color, max_lines, shadow) = if plate {
             // remove original lettering under the translucent glass plate so nothing ghosts through
             if matches!(style, Style::Sfx | Style::Thought) {
-                clean_text_region(&mut img, rect);
+                clean_text_region_with_bg(&mut img, rect, Some(bg));
             }
             if rot.abs() >= 2.0 {
                 draw_plate_rotated(&mut img, rect, rect.w * 0.035 + 6.0, rot);
@@ -522,7 +534,7 @@ pub fn render_page(
                 _ => (FAMILY_NORMAL, 700, 1.45, [244u8, 248, 255, 255], 6, false),
             }
         } else {
-            clean_text_region(&mut img, rect);
+            clean_text_region_with_bg(&mut img, rect, Some(bg));
             match style {
                 Style::System => (
                     FAMILY_NORMAL,
@@ -600,7 +612,7 @@ pub fn render_page(
             .min(rect.w * 0.5)
             .max(18.0);
         // contrast halo when the text sits directly on busy artwork (never on glass plates)
-        let outline = if !plate && region_busy(&img, rect) > 0.22 {
+        let outline = if !plate && region_busy_with_bg(&img, rect, bg) > 0.22 {
             Some(if bg_light {
                 [255u8, 255, 255, 210]
             } else {
