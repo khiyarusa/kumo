@@ -249,6 +249,12 @@ fn apply_config_patch(cfg: &mut Config, v: &Value) -> Result<()> {
         set_str(&mut cfg.style.tone, st, "tone");
         set_bool(&mut cfg.style.review, st, "review");
         set_bool(&mut cfg.style.auto_shorten, st, "auto_shorten");
+        if let Some(q) = st.get("quality").and_then(|x| x.as_str()) {
+            let q = q.trim().to_lowercase();
+            if ["fast", "balanced", "high", "ultra"].contains(&q.as_str()) {
+                cfg.style.quality = q;
+            }
+        }
         if let Some(rules) = st.get("extra_rules").and_then(|x| x.as_array()) {
             cfg.style.extra_rules = rules
                 .iter()

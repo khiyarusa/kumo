@@ -41,6 +41,12 @@ pub struct TranslateOptions {
     pub formats: Option<Vec<String>>,
     /// Print the final JSON report on stdout instead of human logs (logs go to stderr).
     pub json: bool,
+    /// Quality mode override: fast | balanced | high | ultra (default: config style.quality).
+    pub quality: Option<String>,
+    /// Explicit story-bible.md (otherwise auto-discovered next to the chapter).
+    pub bible: Option<PathBuf>,
+    /// Translate bubbles and update the cache/report without rendering or packaging.
+    pub translate_only: bool,
 }
 
 /// Per-chapter stats saved as `kumo-report.json` and appended to `~/.kumo/history.jsonl`.
@@ -72,6 +78,10 @@ pub struct RunRecord {
     pub render_secs: f64,
     #[serde(default)]
     pub package_secs: f64,
+    #[serde(default)]
+    pub quality_mode: String,
+    #[serde(default)]
+    pub qa_remaining: usize,
 }
 
 /// Normalise user/config format lists. Accepts commas/spaces and common aliases.
@@ -198,6 +208,13 @@ pub fn default_output(input: &Path) -> PathBuf {
         parent
     };
     parent.join(format!("{stem}-kumo"))
+}
+
+fn bible_file_display(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string())
 }
 
 fn chapter_base_name(input: &Path) -> String {
@@ -362,6 +379,48 @@ pub fn export_long_strip(
     Ok(paths)
 }
 
+/// Source lines from the next page for continuity (sidecar or existing cache only — never triggers
+/// extra vision calls).
+fn peek_next_source_texts(pages: &[PathBuf], pi: usize, cache_dir: &Path) -> Vec<String> {
+    if pi + 1 >= pages.len() {
+        return Vec::new();
+    }
+    let next = &pages[pi + 1];
+    let mut bubbles = load_sidecar(next).unwrap_or_default();
+    if bubbles.is_empty() {
+        let cp = cache_file(cache_dir, next);
+        if let Ok(t) = std::fs::read_to_string(cp) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) {
+                bubbles = parse_annotations(&v);
+            }
+        }
+    }
+    bubbles
+        .into_iter()
+        .filter(|b| !b.skip && !b.text.trim().is_empty())
+        .take(12)
+        .map(|b| b.text.chars().take(220).collect())
+        .collect()
+}
+
+/// Split an extremely tall rendered page (> 65,000 px) into JPEG-safe segments.
+fn split_rendered_page(rendered: image::RgbaImage) -> Vec<image::RgbaImage> {
+    const MAX_H: u32 = 60_000;
+    let (w, h) = (rendered.width(), rendered.height());
+    if h <= 65_000 {
+        return vec![rendered];
+    }
+    let mut out = Vec::new();
+    let mut y = 0u32;
+    while y < h {
+        let take = (h - y).min(MAX_H);
+        let crop = image::imageops::crop_imm(&rendered, 0, y, w, take).to_image();
+        out.push(crop);
+        y += take;
+    }
+    out
+}
+
 /// Core translation pipeline with an injectable log sink. Returns the run record (or `None` for
 /// `--annotations-only`).
 pub fn run_translate_with_log(
@@ -381,6 +440,11 @@ pub fn run_translate_with_log(
     }
     let formats = normalize_formats(opts.formats.as_deref().unwrap_or(&cfg.output.formats))?;
     let write_pages = formats.iter().any(|f| f == "pages");
+    let mut cfg_over = cfg.clone();
+    if let Some(q) = &opts.quality {
+        cfg_over.style.quality = q.clone();
+    }
+    let quality_mode = crate::translate::normalize_quality(&cfg_over.style.quality).to_string();
     let out_dir = opts
         .output
         .clone()
@@ -395,18 +459,19 @@ pub fn run_translate_with_log(
         );
     }
     log(&format!(
-        "{}: {} {} — formats: {}",
+        "{}: {} {} — formats: {}, quality: {}",
         tr(lang, "translate.title"),
         pages.len(),
         tr(lang, "pipeline.pages"),
-        formats.join(", ")
+        formats.join(", "),
+        quality_mode
     ));
     if opts.mock {
         log(tr(lang, "translate.mock"));
     }
 
     // --- per-series glossary discovery & merge ---
-    let mut cfg = cfg.clone();
+    let mut cfg = cfg_over;
     let mut glossary_path_used = String::new();
     let mut glossary_series = String::new();
     if let Some(gp) = glossary::find_glossary(&input, Some(&out_dir), opts.glossary.as_deref()) {
@@ -430,6 +495,22 @@ pub fn run_translate_with_log(
                 glossary_path_used = gp.display().to_string();
             }
             Err(e) => return Err(e.context("loading series glossary")),
+        }
+    }
+    // --- optional story bible (characters, voices, jokes, continuity) ---
+    let mut bible = String::new();
+    let mut bible_path_used = String::new();
+    if let Some(bp) = glossary::find_bible(&input, Some(&out_dir), opts.bible.as_deref()) {
+        if !bp.is_file() {
+            bail!("story bible file not found: {}", bp.display());
+        }
+        let text = std::fs::read_to_string(&bp)
+            .with_context(|| format!("reading story bible {}", bp.display()))?;
+        if !text.trim().is_empty() {
+            let chars = text.chars().count();
+            bible = text.chars().take(12_000).collect();
+            bible_path_used = bp.display().to_string();
+            log(&format!("story bible: {} ({chars} chars)", bp.display()));
         }
     }
     let base = chapter_base_name(&input);
@@ -466,6 +547,7 @@ pub fn run_translate_with_log(
     let mut total_translated = 0usize;
     let mut total_tm_hits = 0usize;
     let mut total_shortened = 0usize;
+    let mut total_qa_remaining = 0usize;
     let mut min_font_overall = 999.0f32;
     let mut history: Vec<(String, String)> = Vec::new();
     let mut annotate_secs = 0.0f64;
@@ -525,16 +607,31 @@ pub fn run_translate_with_log(
         }
         total_bubbles += bubbles.iter().filter(|b| !b.skip).count();
         let t0 = Instant::now();
-        let (n_tr, tm_hits) = translate_bubbles(
-            &mut bubbles,
-            &cfg,
-            opts.mock,
-            log,
-            &mut history,
-            if opts.mock { None } else { Some(&mut tm) },
-            &series,
-        )?;
+        let lookahead = peek_next_source_texts(&pages, pi, &cache_dir);
+        let (n_tr, tm_hits) = {
+            let mut ctxt = crate::translate::TranslateCtx {
+                mock: opts.mock,
+                history: &mut history,
+                tm: if opts.mock { None } else { Some(&mut tm) },
+                series: &series,
+                quality: &quality_mode,
+                bible: &bible,
+                lookahead: &lookahead,
+                log,
+            };
+            translate_bubbles(&mut bubbles, &cfg, &mut ctxt)?
+        };
         translate_secs += t0.elapsed().as_secs_f64();
+        if !opts.mock {
+            let left = crate::qa::check_bubbles(&bubbles, &cfg).len();
+            total_qa_remaining += left;
+            if left > 0 {
+                log(&format!(
+                    "QA: {left} issue(s) left on page {} for manual review",
+                    pi + 1
+                ));
+            }
+        }
         total_tm_hits += tm_hits;
         total_translated += n_tr;
         let ai_new = n_tr.saturating_sub(tm_hits);
@@ -546,6 +643,9 @@ pub fn run_translate_with_log(
             ));
         }
         write_json(&cache_path, &annotations_to_json(&bubbles))?;
+        if opts.translate_only {
+            continue;
+        }
 
         log(&format!(
             "{} {} / {} — {}",
@@ -612,12 +712,27 @@ pub fn run_translate_with_log(
             clear_old_pages(&pages_dir);
             pages_cleared = true;
         }
-        let jp = encode_jpeg(&rendered, cfg.render.quality)?;
-        let fname = format!("{:03}_{}.jpg", pi + 1, stem);
-        if write_pages {
-            write_atomic(&pages_dir.join(&fname), &jp.jpeg)?;
+        let segments = split_rendered_page(rendered);
+        let seg_count = segments.len();
+        for (seg_i, seg) in segments.iter().enumerate() {
+            let jp = encode_jpeg(seg, cfg.render.quality)?;
+            let fname = if seg_count == 1 {
+                format!("{:03}_{}.jpg", pi + 1, stem)
+            } else {
+                format!("{:03}_{}-{}.jpg", pi + 1, stem, seg_i + 1)
+            };
+            if write_pages {
+                write_atomic(&pages_dir.join(&fname), &jp.jpeg)?;
+            }
+            chapter_pages.push((fname, jp));
         }
-        chapter_pages.push((fname, jp));
+        if seg_count > 1 {
+            log(&format!(
+                "page {} was taller than JPEG limits and was split into {} sheets",
+                pi + 1,
+                seg_count
+            ));
+        }
         tm::save_best_effort(&mut tm);
     }
     if opts.annotations_only {
@@ -627,6 +742,55 @@ pub fn run_translate_with_log(
             cache_dir.display()
         ));
         return Ok(None);
+    }
+    if opts.translate_only {
+        tm::save_best_effort(&mut tm);
+        let elapsed = started.elapsed().as_secs_f64();
+        let record = RunRecord {
+            timestamp: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            chapter: base.clone(),
+            series: series.clone(),
+            target_language: cfg.target_language.clone(),
+            pages: pages.len(),
+            bubbles: total_bubbles,
+            translated: total_translated.saturating_sub(total_tm_hits),
+            tm_hits: total_tm_hits,
+            shortened: 0,
+            min_font: 0.0,
+            duration_secs: (elapsed * 10.0).round() / 10.0,
+            glossary: glossary_path_used,
+            pdf: String::new(),
+            cbz: String::new(),
+            formats: Vec::new(),
+            long_images: Vec::new(),
+            annotate_secs: (annotate_secs * 100.0).round() / 100.0,
+            translate_secs: (translate_secs * 100.0).round() / 100.0,
+            render_secs: 0.0,
+            package_secs: 0.0,
+            quality_mode: quality_mode.clone(),
+            qa_remaining: total_qa_remaining,
+        };
+        let _ = write_json(
+            &work.join("kumo-report.json"),
+            &serde_json::to_value(&record)?,
+        );
+        append_history(&record);
+        log(&format!(
+            "{}: {} {} — {} {} (translate-only, quality {}, QA left {})",
+            tr(lang, "translate.finished"),
+            pages.len(),
+            tr(lang, "pipeline.pages"),
+            total_bubbles,
+            tr(lang, "pipeline.bubbles"),
+            quality_mode,
+            total_qa_remaining
+        ));
+        log(&format!(
+            "{}: {}",
+            tr(lang, "translate.outputs"),
+            cache_dir.display()
+        ));
+        return Ok(Some(record));
     }
 
     let t_pkg = Instant::now();
@@ -719,6 +883,8 @@ pub fn run_translate_with_log(
         translate_secs: (translate_secs * 100.0).round() / 100.0,
         render_secs: (render_secs * 100.0).round() / 100.0,
         package_secs: (package_secs * 100.0).round() / 100.0,
+        quality_mode: quality_mode.clone(),
+        qa_remaining: total_qa_remaining,
     };
     let _ = write_json(
         &work.join("kumo-report.json"),
@@ -726,7 +892,7 @@ pub fn run_translate_with_log(
     );
     append_history(&record);
     log(&format!(
-        "{}: {} {} — {} {} ({} {:.1}s, min font {:.1}px)",
+        "{}: {} {} — {} {} ({} {:.1}s, min font {:.1}px, quality {}, QA left {}{})",
         tr(lang, "translate.finished"),
         pages.len(),
         tr(lang, "pipeline.pages"),
@@ -734,7 +900,14 @@ pub fn run_translate_with_log(
         tr(lang, "pipeline.bubbles"),
         tr(lang, "common.done"),
         elapsed,
-        record.min_font
+        record.min_font,
+        quality_mode,
+        total_qa_remaining,
+        if bible_path_used.is_empty() {
+            String::new()
+        } else {
+            format!(", bible {}", bible_file_display(&bible_path_used))
+        }
     ));
     log(&format!(
         "{}: {}",
@@ -808,6 +981,8 @@ pub struct SeriesOptions {
     pub glossary: Option<PathBuf>,
     pub formats: Option<Vec<String>>,
     pub json: bool,
+    pub quality: Option<String>,
+    pub bible: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -990,6 +1165,9 @@ pub fn run_series_with_log(
             series: Some(series_name.clone()),
             formats: opts.formats.clone(),
             json: false,
+            quality: opts.quality.clone(),
+            bible: opts.bible.clone(),
+            translate_only: false,
         };
         match run_translate_with_log(cfg, chapter_opts, lang, log) {
             Ok(_) => {
@@ -1322,6 +1500,9 @@ mod tests {
             series: None,
             formats: Some(vec!["pdf".into(), "cbz".into(), "long".into()]),
             json: false,
+            quality: Some("fast".into()),
+            bible: None,
+            translate_only: false,
         };
         let rec = run_translate_with_log(&cfg, opts, crate::i18n::Lang::En, &|_| {})
             .unwrap()

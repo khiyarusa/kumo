@@ -397,6 +397,15 @@ button.pick{padding:7px 11px;flex:none;font-size:12.5px;line-height:1.5;white-sp
             <option value="formal" data-i18n="set_tone_formal">Formal / literary</option>
           </select>
         </div>
+        <div>
+          <label class="fld" for="sQualityMode" data-i18n="set_quality_mode">Translation quality</label>
+          <select id="sQualityMode">
+            <option value="fast" data-i18n="quality_fast">Fast — draft only (cheapest)</option>
+            <option value="balanced" data-i18n="quality_balanced">Balanced — draft + QA repair (default)</option>
+            <option value="high" data-i18n="quality_high">High — fidelity audit + editor review + QA</option>
+            <option value="ultra" data-i18n="quality_ultra">Ultra — all passes + critique/revise + 2 QA rounds</option>
+          </select>
+        </div>
         <div class="full row" style="gap:18px;margin-top:8px">
           <label class="chk"><input id="sReview" type="checkbox"> <span data-i18n="set_review">AI review pass (polish every chapter)</span></label>
           <label class="chk"><input id="sAutoShorten" type="checkbox"> <span data-i18n="set_autoshorten">Auto-shorten overflowing bubbles</span></label>
@@ -579,7 +588,7 @@ en: {
   nv_book_title:"Book title (optional)", nv_book_title_ph:"override the title from the file", nv_author:"Author (optional)", nv_author_ph:"shown on cover, PDF, EPUB", nv_tone:"Tone", nv_tone_inherit:"Use settings", nv_pages_opt:"Preview pages (JPG)", nv_series:"Series / universe name (optional)", nv_start:"Translate novel", res_novel:"Translated novel",
   jobs_title:"Jobs", jobs_empty:"No jobs in this session yet.", jobs_view:"Log", jobs_cancel:"Cancel", jobs_running:"running", jobs_done:"done", jobs_failed:"failed", jobs_cancelled:"cancelled", jobs_log_empty:"Select a job to see its log…",
   set_title:"Settings", set_hint:"saved to config.toml", set_ai:"AI connection", set_base:"API base URL (OpenAI-compatible)", set_key:"API key", set_key_ph:"leave blank to keep the current key", set_model:"Chat model", set_vision:"Vision model (reads bubbles)", set_temp:"Temperature", set_maxtok:"Max tokens", set_timeout:"Request timeout (seconds)", set_viside:"Vision image max side (px)",
-  set_trans:"Translation", set_target:"Target language", set_tone:"Tone", set_tone_colloquial:"Colloquial (natural scanlation)", set_tone_formal:"Formal / literary", set_review:"AI review pass (polish every chapter)", set_autoshorten:"Auto-shorten overflowing bubbles", set_rules:"Extra series style rules (one per line)",
+  set_trans:"Translation", set_target:"Target language", set_tone:"Tone", set_tone_colloquial:"Colloquial (natural scanlation)", set_tone_formal:"Formal / literary", set_quality_mode:"Translation quality", quality_fast:"Fast — draft only (cheapest)", quality_balanced:"Balanced — draft + QA repair (default)", quality_high:"High — fidelity audit + editor review + QA", quality_ultra:"Ultra — all passes + critique/revise + 2 QA rounds", set_review:"AI review pass (polish every chapter)", set_autoshorten:"Auto-shorten overflowing bubbles", set_rules:"Extra series style rules (one per line)",
   set_render:"Render & branding", set_quality:"JPEG quality (40–100)", set_maxwidth:"Max PDF page width (pt)", set_team:"Team name", set_channel:"Channel handle", set_creator:"Creator handle", set_endtitle:"End-page title", set_endimage:"Custom end-page image (optional path)", set_endnote:"End-page note", set_endpage:"Append the KUMO end page",
   set_output:"Output & novel", set_out_formats:"Manga output formats (pdf,cbz,pages,long)", set_novel_formats:"Novel output formats (pdf,epub,md,txt,pages)", set_novel_font:"Novel font size (px)", set_novel_lh:"Novel line height", set_novel_cover:"Generate novel cover", set_novel_nums:"Novel page numbers",
   set_dream:"Dream mode", set_workspace:"Workspace folder (TODO / IDEAS / NOTES)", set_workspace_ph:"empty = current folder", set_agent:"External agent command (optional)", set_maxtasks:"Max tasks per night", set_runmin:"Minutes per task", set_aipicker:"Let AI pick and spec tonight's tasks",
@@ -609,7 +618,7 @@ fa: {
   nv_book_title:"عنوان کتاب (اختیاری)", nv_book_title_ph:"جایگزین عنوان داخل فایل", nv_author:"نویسنده (اختیاری)", nv_author_ph:"روی جلد، PDF و EPUB نمایش داده می‌شود", nv_tone:"لحن", nv_tone_inherit:"طبق تنظیمات", nv_pages_opt:"صفحات پیش‌نمایش (JPG)", nv_series:"نام سری / دنیا (اختیاری)", nv_start:"ترجمه‌ی رمان", res_novel:"رمان ترجمه‌شده",
   jobs_title:"کارها", jobs_empty:"هنوز کاری در این نشست ثبت نشده.", jobs_view:"لاگ", jobs_cancel:"لغو", jobs_running:"در حال اجرا", jobs_done:"انجام شد", jobs_failed:"ناموفق", jobs_cancelled:"لغو شد", jobs_log_empty:"برای دیدن لاگ، یک کار را انتخاب کن…",
   set_title:"تنظیمات", set_hint:"ذخیره در config.toml", set_ai:"اتصال هوش مصنوعی", set_base:"آدرس پایه‌ی API (سازگار با OpenAI)", set_key:"کلید API", set_key_ph:"خالی بگذار تا کلید فعلی حفظ شود", set_model:"مدل چت", set_vision:"مدل بینایی (خواندن حباب‌ها)", set_temp:"دمای مدل", set_maxtok:"حداکثر توکن", set_timeout:"مهلت درخواست (ثانیه)", set_viside:"حداکثر ضلع تصویر بینایی (پیکسل)",
-  set_trans:"ترجمه", set_target:"زبان مقصد", set_tone:"لحن", set_tone_colloquial:"محاوره‌ای (طبیعی مثل اسکنلیشن)", set_tone_formal:"رسمی / ادبی", set_review:"بازبینی با AI (پالایش هر فصل)", set_autoshorten:"کوتاه‌سازی خودکار حباب‌های پر", set_rules:"قوانین سبک اضافه‌ی سری (هر خط یک قانون)",
+  set_trans:"ترجمه", set_target:"زبان مقصد", set_tone:"لحن", set_tone_colloquial:"محاوره‌ای (طبیعی مثل اسکنلیشن)", set_tone_formal:"رسمی / ادبی", set_quality_mode:"کیفیت ترجمه", quality_fast:"سریع — فقط پیش‌نویس (کم‌هزینه‌ترین)", quality_balanced:"متعادل — پیش‌نویس + اصلاح خودکار QA (پیش‌فرض)", quality_high:"بالا — بازبینی وفاداری + ویرایشگر + QA", quality_ultra:"فوق‌العاده — همه‌ی مراحل + نقد و اصلاح + ۲ دور QA", set_review:"بازبینی با AI (پالایش هر فصل)", set_autoshorten:"کوتاه‌سازی خودکار حباب‌های پر", set_rules:"قوانین سبک اضافه‌ی سری (هر خط یک قانون)",
   set_render:"رندر و برندینگ", set_quality:"کیفیت JPEG (۴۰ تا ۱۰۰)", set_maxwidth:"حداکثر عرض صفحه‌ی PDF (pt)", set_team:"نام تیم", set_channel:"آیدی کانال", set_creator:"آیدی سازنده", set_endtitle:"عنوان صفحه‌ی پایان", set_endimage:"تصویر دلخواه صفحه‌ی پایان (مسیر اختیاری)", set_endnote:"یادداشت صفحه‌ی پایان", set_endpage:"افزودن صفحه‌ی پایان کومو",
   set_output:"خروجی و رمان", set_out_formats:"فرمت‌های خروجی مانگا (pdf,cbz,pages,long)", set_novel_formats:"فرمت‌های خروجی رمان (pdf,epub,md,txt,pages)", set_novel_font:"اندازه‌ی فونت رمان (پیکسل)", set_novel_lh:"فاصله‌ی خطوط رمان", set_novel_cover:"ساخت جلد رمان", set_novel_nums:"شماره‌ی صفحات رمان",
   set_dream:"حالت رویا", set_workspace:"پوشه‌ی کاری (TODO / IDEAS / NOTES)", set_workspace_ph:"خالی = پوشه‌ی جاری", set_agent:"دستور ایجنت خارجی (اختیاری)", set_maxtasks:"حداکثر تسک در هر شب", set_runmin:"دقیقه برای هر تسک", set_aipicker:"هوش مصنوعی تسک‌های امشب را انتخاب و طراحی کند",
@@ -707,6 +716,7 @@ function fillSettings(c){
     $('sTemp').value = c.ai.temperature; $('sMaxTok').value = c.ai.max_tokens; $('sTimeout').value = c.ai.timeout_secs; $('sVisSide').value = c.ai.vision_max_side;
     $('sTarget').value = c.target_language || 'fa';
     $('sTone').value = c.style.tone || 'colloquial';
+    $('sQualityMode').value = c.style.quality || 'balanced';
     $('sReview').checked = !!c.style.review;
     $('sAutoShorten').checked = c.style.auto_shorten !== false;
     $('sRules').value = (c.style.extra_rules || []).join('\n');
@@ -728,7 +738,7 @@ function collectSettings(){
     target_language: $('sTarget').value,
     ai: { base_url: $('sBaseUrl').value.trim(), model: $('sModel').value.trim(), vision_model: $('sVision').value.trim(),
           temperature: num('sTemp', 0.4), max_tokens: num('sMaxTok', 8192), timeout_secs: num('sTimeout', 240), vision_max_side: num('sVisSide', 1100) },
-    style: { tone: $('sTone').value, review: $('sReview').checked, auto_shorten: $('sAutoShorten').checked,
+    style: { tone: $('sTone').value, quality: $('sQualityMode').value, review: $('sReview').checked, auto_shorten: $('sAutoShorten').checked,
              extra_rules: $('sRules').value.split('\n').map(x => x.trim()).filter(Boolean) },
     render: { quality: num('sQuality', 92), max_width: num('sMaxWidth', 900), end_page: $('sEndPage').checked },
     output: { formats: $('sOutFormats').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean) },
@@ -1042,7 +1052,7 @@ $('langBtn').addEventListener('click', () => { lang = lang === 'en' ? 'fa' : 'en
 $('refreshBtn').addEventListener('click', () => { loadStatus(); loadJobs(); loadIdeas(); loadReport(); });
 $('editSetBtn').addEventListener('click', () => { $('settingsCard').scrollIntoView({behavior:'smooth', block:'start'}); $('sBaseUrl').focus({preventScroll:true}); });
 $('runDocBtn').addEventListener('click', () => runDoctor(false));
-['sBaseUrl','sKey','sModel','sVision','sTemp','sMaxTok','sTimeout','sVisSide','sTarget','sTone','sReview','sAutoShorten','sRules','sQuality','sMaxWidth','sTeam','sChannel','sCreator','sEndTitle','sEndImage','sEndNote','sEndPage','sOutFormats','sNovelFormats','sNovelFont','sNovelLh','sNovelCover','sNovelNums','sWorkspace','sAgent','sMaxTasks','sRunMin','sAiPicker'].forEach(id => {
+['sBaseUrl','sKey','sModel','sVision','sTemp','sMaxTok','sTimeout','sVisSide','sTarget','sTone','sQualityMode','sReview','sAutoShorten','sRules','sQuality','sMaxWidth','sTeam','sChannel','sCreator','sEndTitle','sEndImage','sEndNote','sEndPage','sOutFormats','sNovelFormats','sNovelFont','sNovelLh','sNovelCover','sNovelNums','sWorkspace','sAgent','sMaxTasks','sRunMin','sAiPicker'].forEach(id => {
   const n = $(id); if(!n) return;
   const ev = (n.type === 'checkbox' || n.tagName === 'SELECT') ? 'change' : 'input';
   n.addEventListener(ev, () => { settingsDirty = true; });

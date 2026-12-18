@@ -15,17 +15,19 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::ai::{msg_system, msg_user, AiClient};
+use crate::ai::{extract_json, msg_system, msg_user, AiClient};
 use crate::config::{ensure_dir, Config};
 use crate::glossary::{self, GlossaryFile};
+use crate::model::Bubble;
 use crate::pdf::{encode_jpeg, write_pdf_refs, JpegPage};
 use crate::pipeline::clear_old_pages;
+use crate::qa;
 use crate::render::aura_background;
 use crate::text::{
     Rect, TextEngine, FAMILY_DISPLAY, FAMILY_NORMAL, FONT_VAZIR_BOLD, FONT_VAZIR_REGULAR,
 };
 use crate::tm::{self, TranslationMemory};
-use crate::translate::{localize_digits, mock_translate, parse_translation_array};
+use crate::translate::{mock_translate, normalize_quality, parse_translation_array, polish_fa};
 use crate::util::{
     commit_tmp, html_escape, natural_cmp, temp_sibling, write_atomic, write_atomic_str,
 };
@@ -42,6 +44,10 @@ pub struct NovelOptions {
     pub author: Option<String>,
     pub tone: Option<String>,
     pub json: bool,
+    /// fast | balanced | high | ultra
+    pub quality: Option<String>,
+    /// Explicit story-bible.md path.
+    pub bible: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,6 +99,10 @@ pub struct NovelRecord {
     pub epub: String,
     pub md: String,
     pub txt: String,
+    #[serde(default)]
+    pub quality_mode: String,
+    #[serde(default)]
+    pub qa_remaining: usize,
 }
 
 /// Normalise novel output formats (pdf, epub, md, txt, pages, all).
@@ -1099,7 +1109,7 @@ fn is_divider(p: &str) -> bool {
     t == "❖" || t == "* * *" || t == "***" || t == "---" || t == "—"
 }
 
-fn novel_style_rules(cfg: &Config) -> String {
+fn novel_style_rules(cfg: &Config, bible: &str) -> String {
     let target = cfg.target_language.trim().to_lowercase();
     let mut s = String::new();
     if target.starts_with("fa") {
@@ -1113,12 +1123,23 @@ fn novel_style_rules(cfg: &Config) -> String {
 Translate every string in the JSON input array into {target_label}.
 Rules:
 1. {tone_line}
-2. Translate the full meaning faithfully and idiomatically: jokes, puns, taunts, sarcasm, romantic lines, battle cries and inner monologue must land with the same effect in Persian. Never word-for-word translationese; never summarize, omit, censor or add explanations.
-3. Write clean Persian prose with proper punctuation (، ؛ ؟ ! … «»), correct ZWNJ (نیم‌فاصله) and natural sentence rhythm. Avoid repeating the same verbs/words awkwardly.
-4. Each input item is one paragraph: return exactly one output string per input item, in the same order. Never merge or split items. Preserve dialogue dashes/quotes when present.
-5. Game/system/status windows and skills: concise bracket style ([اعلان سیستم]، لول‌آپ، کوئست، پاداش، مهارت، [اثر: ... فعال شد.]) with Persian digits and Latin HP/MP/ranks where appropriate.
-6. Names, places, organizations, skills and terms in the glossary MUST be used exactly as given.
-7. Return ONLY a valid JSON array of strings with exactly the same length and order as the input array. No markdown fences, no numbering, no commentary.
+2. FIDELITY FIRST: translate the full meaning faithfully and idiomatically. Never add events, words or explanations that are not in the source; never drop details, numbers, singular/plural or who-did-what. Meaning may be rephrased naturally but never changed.
+3. Jokes, puns, taunts, sarcasm, romantic lines, battle cries and inner monologue must land with the same effect in Persian. Never word-for-word translationese; never summarize, omit, censor or add explanations.
+4. REGISTER: narration is polished written Persian. Casual dialogue between friends/allies/teammates uses natural spoken contractions (می‌کنن، شدن، می‌آن، سایه‌هات، بریم، چی شد؟) while formal characters, officials, royals, strangers and formal scenes keep polite written Persian (می‌کنند، شما، بفرمایید). Match the story bible voices.
+5. Write clean Persian prose with proper punctuation (، ؛ ؟ ! … «»), correct ZWNJ (نیم‌فاصله) and natural sentence rhythm. Avoid repeating the same verbs/words awkwardly; prefer commas over semicolons in dialogue.
+6. Each input item is one paragraph: return exactly one output string per input item, in the same order. Never merge or split items. Preserve dialogue dashes/quotes when present.
+7. Game/system/status windows and skills: concise bracket style ([اعلان سیستم]، لول‌آپ، کوئست، پاداش، مهارت، [اثر: ... فعال شد.]) with Persian digits and Latin HP/MP/ranks where appropriate.
+8. Names, places, organizations, skills and terms in the glossary MUST be used exactly as given.
+9. Follow the story bible strictly for character voices, relationships, jokes, catchphrases and continuity; keep each character's speech consistent across chapters.
+10. Return ONLY a valid JSON array of strings with exactly the same length and order as the input array. No markdown fences, no numbering, no commentary.
+
+STYLE EXAMPLES (EN => FA):
+- "Don't get cocky, you brat." => "زیادی جو نگیرت، بچه!"
+- "If you don't kill them, they'll kill you. That's how this world works." => "اگه تو نکُشیشون، اون‌ها می‌کُشَنَت. دنیا همین‌طوری می‌چرخه."
+- "The morning mist clung to the old bridge like a forgotten promise." => "مه صبحگاهی مثل وعده‌ای از یاد رفته به پل قدیمی چنگ انداخته بود."
+- "The others are coming right now — we have to move!" => "بقیه همین الان دارن می‌آن؛ باید راه بیفتیم!"
+- "My king, another enemy has been defeated." => "پادشاهم، یه دشمن دیگه هم شکست خورد."
+- "[EFFECT: PARALYZE HAS BEEN ACTIVATED.]" => "[اثر: فلج فعال شد.]"
 "#, target_label = "natural Persian"));
     } else {
         s.push_str(&format!(
@@ -1126,6 +1147,14 @@ Rules:
 "#,
             cfg.target_language.trim()
         ));
+    }
+    if !bible.trim().is_empty() {
+        s.push_str(
+            "\n## Series story bible (characters, voices, tone, continuity — follow it strictly)\n",
+        );
+        let b: String = bible.trim().chars().take(12_000).collect();
+        s.push_str(&b);
+        s.push('\n');
     }
     if !cfg.style.glossary.is_empty() {
         s.push_str("\nGlossary (source => target):\n");
@@ -1158,15 +1187,25 @@ fn novel_history_block(history: &[(String, String)]) -> String {
     s
 }
 
+#[allow(clippy::too_many_arguments)]
 fn translate_indices(
     client: &AiClient,
     base_system: &str,
     sources: &[String],
     indices: &[usize],
     history: &[(String, String)],
+    lookahead: &[String],
     log: &dyn Fn(&str),
 ) -> Result<Vec<(usize, String)>> {
-    let system = format!("{base_system}{}", novel_history_block(history));
+    let mut system = format!("{base_system}{}", novel_history_block(history));
+    if !lookahead.is_empty() {
+        system.push_str(
+            "\nNext paragraphs in the book (context only — do NOT translate them now):\n",
+        );
+        for l in lookahead.iter().take(2) {
+            system.push_str(&format!("- {}\n", l.chars().take(240).collect::<String>()));
+        }
+    }
     let input: Vec<String> = indices.iter().map(|&i| sources[i].clone()).collect();
     let user = serde_json::to_string(&input)?;
     let mut msgs = vec![msg_system(&system), msg_user(&user)];
@@ -1201,9 +1240,24 @@ fn translate_indices(
             mid,
             indices.len() - mid
         ));
-        let mut left =
-            translate_indices(client, base_system, sources, &indices[..mid], history, log)?;
-        let right = translate_indices(client, base_system, sources, &indices[mid..], history, log)?;
+        let mut left = translate_indices(
+            client,
+            base_system,
+            sources,
+            &indices[..mid],
+            history,
+            lookahead,
+            log,
+        )?;
+        let right = translate_indices(
+            client,
+            base_system,
+            sources,
+            &indices[mid..],
+            history,
+            lookahead,
+            log,
+        )?;
         left.extend(right);
         return Ok(left);
     }
@@ -1230,15 +1284,141 @@ fn review_indices(
         .map(|(i, tr)| serde_json::json!({"i": i, "source": sources[*i], "translation": tr}))
         .collect();
     let system = format!(
-        "{base_system}\nYou are now the senior {lang_name} literary editor. Review and polish each paragraph: keep the full meaning, voice, jokes, terms and glossary consistency, remove any stiffness or translationese, and improve rhythm and flow. Do not add notes. Return ONLY a valid JSON array of strings with exactly the same length and order as the input array."
+        "{base_system}\nYou are now the senior {lang_name} literary editor. FIDELITY GUARD: never change meaning, never add events/information, never drop details, numbers, singular/plural or names; if a paragraph is already faithful and readable, leave it unchanged. Polish only stiff/bookish dialogue (use natural spoken contractions for casual speakers, keep formal characters formal), awkward phrasing, rhythm and flow; keep voices, jokes, terms and glossary consistency. Do not add notes. Return ONLY a valid JSON array of strings with exactly the same length and order as the input array."
     );
     let msgs = vec![
         msg_system(&system),
         msg_user(serde_json::to_string(&input)?),
     ];
-    let content = client.chat(&msgs)?;
+    let content = client.chat_with(&msgs, 0.25, cfg.ai.max_tokens)?;
     let items = parse_translation_array(&content, ids.len(), &ids)?;
     Ok(items)
+}
+
+/// Ultra-quality audit for novels: returns improved text only for paragraphs that still have
+/// problems (empty array when everything is already excellent).
+fn critique_paragraphs(
+    client: &AiClient,
+    base_system: &str,
+    sources: &[String],
+    translations: &[String],
+    indices: &[usize],
+    cfg: &Config,
+    log: &dyn Fn(&str),
+) -> Result<Vec<(usize, String)>> {
+    let input: Vec<serde_json::Value> = indices
+        .iter()
+        .map(|&i| serde_json::json!({"i": i, "source": sources[i], "translation": translations[i]}))
+        .collect();
+    let prompt = format!(
+        "{base_system}\nYou are now a ruthless senior Persian literary editor doing a final quality audit. Compare each source paragraph and its Persian translation and find ONLY paragraphs that still need improvement: changed/added/dropped meaning, wrong singular-plural or numbers, mistranslation, lost jokes/idioms, wrong character voice or register (casual dialogue must use natural spoken contractions; formal speakers stay formal), unnatural/stiff Persian, or glossary/story-bible inconsistency. Leave already-excellent paragraphs untouched. For every problematic paragraph return its index \"i\" and your improved Persian text that strictly preserves the original meaning. Return ONLY a JSON array of objects like {{\"i\": 12, \"text\": \"...\"}}. If everything is excellent return []."
+    );
+    let msgs = vec![
+        msg_system(&prompt),
+        msg_user(serde_json::to_string(&input)?),
+    ];
+    let content = client.chat_with(&msgs, 0.25, cfg.ai.max_tokens)?;
+    let v = extract_json(&content).unwrap_or(serde_json::Value::Array(Vec::new()));
+    let mut changed = Vec::new();
+    if let Some(arr) = v.as_array() {
+        for item in arr {
+            let Some(idx) = item
+                .get("i")
+                .or_else(|| item.get("id"))
+                .and_then(|n| n.as_u64())
+                .map(|n| n as usize)
+            else {
+                continue;
+            };
+            let Some(text) = item
+                .get("text")
+                .or_else(|| item.get("translation"))
+                .or_else(|| item.get("revised"))
+                .and_then(|t| t.as_str())
+            else {
+                continue;
+            };
+            if indices.contains(&idx) && !text.trim().is_empty() {
+                let polished = if cfg.target_language.trim().to_lowercase().starts_with("fa") {
+                    polish_fa(text)
+                } else {
+                    text.trim().to_string()
+                };
+                if !polished.is_empty() && polished != translations[idx] {
+                    changed.push((idx, polished));
+                }
+            }
+        }
+    }
+    log(&format!(
+        "ultra critique: revised {} paragraph(s)",
+        changed.len()
+    ));
+    Ok(changed)
+}
+
+/// Targeted QA repair for novel paragraphs; returns indices whose translation changed.
+fn repair_paragraphs(
+    client: &AiClient,
+    base_system: &str,
+    sources: &[String],
+    translations: &mut [String],
+    issues: &[qa::QaIssue],
+    cfg: &Config,
+) -> Result<Vec<usize>> {
+    let mut grouped: std::collections::BTreeMap<usize, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for is in issues {
+        if is.index < sources.len() && !is_divider(&sources[is.index]) {
+            grouped
+                .entry(is.index)
+                .or_default()
+                .push(format!("{}: {}", is.kind, is.detail));
+        }
+    }
+    let ids: Vec<usize> = grouped.keys().copied().collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let prompt = format!(
+        "{base_system}\nYou are KUMO QA Fixer for novels. Each item gives a source paragraph, its current Persian translation and the exact QA problems found. Rewrite the translation so every listed problem is fixed while preserving the full meaning, literary flow, character voices, jokes, glossary terms and story-bible consistency. Translate/remove leftover English, restore dropped content, tighten overlong passages, and use required glossary terms exactly. Return ONLY a valid JSON array of strings with exactly the same length and order as the input items. No markdown, no commentary."
+    );
+    let fa_target = cfg.target_language.trim().to_lowercase().starts_with("fa");
+    let mut changed = Vec::new();
+    for batch in ids.chunks(12) {
+        let input: Vec<serde_json::Value> = batch
+            .iter()
+            .map(|&idx| {
+                serde_json::json!({
+                    "i": idx,
+                    "source": sources[idx],
+                    "current": translations[idx],
+                    "problems": grouped.get(&idx).cloned().unwrap_or_default()
+                })
+            })
+            .collect();
+        let msgs = vec![
+            msg_system(&prompt),
+            msg_user(serde_json::to_string(&input)?),
+        ];
+        let content = client.chat_with(&msgs, 0.2, cfg.ai.max_tokens)?;
+        let items = parse_translation_array(&content, batch.len(), batch)?;
+        for (idx, text) in items {
+            if idx >= translations.len() || text.trim().is_empty() {
+                continue;
+            }
+            let polished = if fa_target {
+                polish_fa(&text)
+            } else {
+                text.trim().to_string()
+            };
+            if !polished.is_empty() && polished != translations[idx] {
+                translations[idx] = polished;
+                changed.push(idx);
+            }
+        }
+    }
+    Ok(changed)
 }
 
 /// Translate a batch of book/chapter titles in one AI call (with TM + mock support).
@@ -1298,7 +1478,7 @@ fn translate_titles_batch(
             for (idx, text) in items {
                 if idx < titles.len() && !text.trim().is_empty() {
                     let tr = if fa_target {
-                        localize_digits(text.trim())
+                        polish_fa(text.trim())
                     } else {
                         text.trim().to_string()
                     };
@@ -1346,8 +1526,10 @@ fn translate_doc(
     mock: bool,
     force: bool,
     cache_dir: &Path,
+    bible: &str,
+    quality: &str,
     log: &dyn Fn(&str),
-) -> Result<(TranslatedDoc, usize, usize)> {
+) -> Result<(TranslatedDoc, usize, usize, usize)> {
     ensure_dir(cache_dir)?;
     let need_ai = !mock && cfg.ai.api_key.trim().is_empty();
     let client_opt: Option<AiClient> = if mock || need_ai {
@@ -1355,10 +1537,12 @@ fn translate_doc(
     } else {
         Some(AiClient::from_config(cfg, false)?)
     };
-    let base_system = novel_style_rules(cfg);
+    let base_system = novel_style_rules(cfg, bible);
+    let quality = normalize_quality(quality);
     let mut translated_chapters: Vec<Pairs> = Vec::new();
     let mut ai_count = 0usize;
     let mut tm_hits = 0usize;
+    let mut qa_remaining = 0usize;
     // load caches once for all chapters so titles + paragraphs can be planned in one pass
     let cached_chapters: Vec<Option<CachedChapter>> = (0..doc.chapters.len())
         .map(|ci| {
@@ -1486,17 +1670,44 @@ fn translate_doc(
                 batches.push(cur);
             }
             let mut history: Vec<(String, String)> = Vec::new();
+            let fa_target = cfg.target_language.trim().to_lowercase().starts_with("fa");
+            let want_review = cfg.style.review || quality == "high" || quality == "ultra";
             for batch in &batches {
-                let mut items =
-                    translate_indices(client, &base_system, &sources, batch, &history, log)?;
-                if cfg.style.review {
+                // next paragraphs after this batch, for continuity (context only)
+                let lookahead: Vec<String> = batch
+                    .last()
+                    .map(|&last| {
+                        sources
+                            .iter()
+                            .enumerate()
+                            .skip(last + 1)
+                            .filter(|(_, s)| !is_divider(s))
+                            .take(2)
+                            .map(|(_, s)| s.chars().take(260).collect())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut items = translate_indices(
+                    client,
+                    &base_system,
+                    &sources,
+                    batch,
+                    &history,
+                    &lookahead,
+                    log,
+                )?;
+                if want_review {
                     match review_indices(client, &base_system, &sources, &items, cfg) {
                         Ok(polished) => {
                             let mut by_id: HashMap<usize, String> = polished.into_iter().collect();
                             for (i, tr) in items.iter_mut() {
                                 if let Some(p) = by_id.remove(i) {
                                     if !p.trim().is_empty() {
-                                        *tr = p;
+                                        *tr = if fa_target {
+                                            polish_fa(&p)
+                                        } else {
+                                            p.trim().to_string()
+                                        };
                                     }
                                 }
                             }
@@ -1505,15 +1716,42 @@ fn translate_doc(
                         Err(e) => log(&format!("novel review skipped for a batch: {e}")),
                     }
                 }
-                let fa_target = cfg.target_language.trim().to_lowercase().starts_with("fa");
+                if quality == "ultra" {
+                    let ids: Vec<usize> = items.iter().map(|(i, _)| *i).collect();
+                    let mut snapshot = translations.clone();
+                    for (i, t) in &items {
+                        if *i < snapshot.len() {
+                            snapshot[*i] = t.clone();
+                        }
+                    }
+                    match critique_paragraphs(
+                        client,
+                        &base_system,
+                        &sources,
+                        &snapshot,
+                        &ids,
+                        cfg,
+                        log,
+                    ) {
+                        Ok(revs) => {
+                            let mut by_id: HashMap<usize, String> = revs.into_iter().collect();
+                            for (i, tr) in items.iter_mut() {
+                                if let Some(p) = by_id.remove(i) {
+                                    *tr = p;
+                                }
+                            }
+                        }
+                        Err(e) => log(&format!("novel ultra critique skipped: {e}")),
+                    }
+                }
                 for (idx, text) in items {
                     if idx >= translations.len() || text.trim().is_empty() {
                         continue;
                     }
                     let text = if fa_target {
-                        localize_digits(&text)
+                        polish_fa(&text)
                     } else {
-                        text
+                        text.trim().to_string()
                     };
                     translations[idx] = text.clone();
                     let s_short: String = sources[idx].chars().take(160).collect();
@@ -1522,11 +1760,111 @@ fn translate_doc(
                     while history.len() > 6 {
                         history.remove(0);
                     }
-                    tm.insert(&sources[idx], &text, "novel", &cfg.target_language, series);
                     ai_count += 1;
                 }
                 while history.len() > 6 {
                     history.remove(0);
+                }
+            }
+            // QA + targeted repair for the newly translated paragraphs (and any cached lines sharing
+            // the chapter), identical in spirit to the manga QA loop.
+            let mut touched: Vec<usize> = missing.clone();
+            if quality != "fast" {
+                let max_rounds = if quality == "ultra" { 2 } else { 1 };
+                for round in 0..max_rounds {
+                    let probe: Vec<Bubble> = sources
+                        .iter()
+                        .enumerate()
+                        .map(|(i, src)| Bubble {
+                            id: Some(i as u32),
+                            text: src.clone(),
+                            kind: if is_divider(src) {
+                                "sfx".into()
+                            } else {
+                                "speech".into()
+                            },
+                            bbox: [0.0; 4],
+                            translated: Some(translations[i].clone()),
+                            skip: false,
+                            rotation: 0.0,
+                        })
+                        .collect();
+                    let issues = qa::check_bubbles_with(&probe, cfg, false);
+                    if issues.is_empty() {
+                        if round == 0 {
+                            log(&format!("QA: no issues detected in chapter {}", ci + 1));
+                        }
+                        break;
+                    }
+                    log(&format!(
+                        "QA round {} (novel chapter {}): {} issue(s) detected ({})",
+                        round + 1,
+                        ci + 1,
+                        issues.len(),
+                        qa::summarize(&issues)
+                    ));
+                    match repair_paragraphs(
+                        client,
+                        &base_system,
+                        &sources,
+                        &mut translations,
+                        &issues,
+                        cfg,
+                    ) {
+                        Ok(changed) if !changed.is_empty() => {
+                            log(&format!(
+                                "QA round {}: repaired {} paragraph(s)",
+                                round + 1,
+                                changed.len()
+                            ));
+                            touched.extend(changed);
+                        }
+                        Ok(_) => break,
+                        Err(e) => {
+                            log(&format!("novel QA repair skipped: {e}"));
+                            break;
+                        }
+                    }
+                }
+                // final QA count for the report
+                let probe: Vec<Bubble> = sources
+                    .iter()
+                    .enumerate()
+                    .map(|(i, src)| Bubble {
+                        id: Some(i as u32),
+                        text: src.clone(),
+                        kind: if is_divider(src) {
+                            "sfx".into()
+                        } else {
+                            "speech".into()
+                        },
+                        bbox: [0.0; 4],
+                        translated: Some(translations[i].clone()),
+                        skip: false,
+                        rotation: 0.0,
+                    })
+                    .collect();
+                let remaining = qa::check_bubbles_with(&probe, cfg, false).len();
+                qa_remaining += remaining;
+                if remaining > 0 {
+                    log(&format!(
+                        "QA: {remaining} issue(s) remain in chapter {} for manual review",
+                        ci + 1
+                    ));
+                }
+            }
+            // persist final (post-review/QA) text to the translation memory
+            touched.sort_unstable();
+            touched.dedup();
+            for idx in touched {
+                if idx < translations.len() && !is_divider(&sources[idx]) {
+                    tm.insert(
+                        &sources[idx],
+                        &translations[idx],
+                        "novel",
+                        &cfg.target_language,
+                        series,
+                    );
                 }
             }
         }
@@ -1574,6 +1912,7 @@ fn translate_doc(
         },
         ai_count,
         tm_hits,
+        qa_remaining,
     ))
 }
 
@@ -2372,8 +2711,12 @@ pub fn run_novel_with_log(
         doc.source_format,
         formats.join(", ")
     ));
-    // per-series glossary (auto-discovered like manga translation)
+    // per-series glossary + story bible (auto-discovered like manga translation)
     let mut cfg = cfg.clone();
+    if let Some(q) = &opts.quality {
+        cfg.style.quality = q.clone();
+    }
+    let quality_mode = normalize_quality(&cfg.style.quality).to_string();
     let mut glossary_path_used = String::new();
     let mut glossary_series = String::new();
     if let Some(gp) = glossary::find_glossary(&input, Some(&out_dir), opts.glossary.as_deref()) {
@@ -2393,6 +2736,19 @@ pub fn run_novel_with_log(
     if let Some(tone) = &opts.tone {
         if !tone.trim().is_empty() {
             cfg.style.tone = tone.trim().to_lowercase();
+        }
+    }
+    let mut bible = String::new();
+    if let Some(bp) = glossary::find_bible(&input, Some(&out_dir), opts.bible.as_deref()) {
+        if !bp.is_file() {
+            bail!("story bible file not found: {}", bp.display());
+        }
+        let text = std::fs::read_to_string(&bp)
+            .with_context(|| format!("reading story bible {}", bp.display()))?;
+        if !text.trim().is_empty() {
+            let chars = text.chars().count();
+            bible = text.chars().take(12_000).collect();
+            log(&format!("story bible: {} ({chars} chars)", bp.display()));
         }
     }
     let series = opts
@@ -2418,12 +2774,21 @@ pub fn run_novel_with_log(
         log(&format!("translation memory loaded: {} entries", tm.len()));
     }
     let cache_dir = out_dir.join("_cache").join("novel");
-    let (tdoc, ai_count, tm_hits) = translate_doc(
-        &doc, &cfg, &mut tm, &series, opts.mock, opts.force, &cache_dir, log,
+    let (tdoc, ai_count, tm_hits, qa_remaining) = translate_doc(
+        &doc,
+        &cfg,
+        &mut tm,
+        &series,
+        opts.mock,
+        opts.force,
+        &cache_dir,
+        &bible,
+        &quality_mode,
+        log,
     )?;
     log(&format!(
-        "novel translated: {} new AI paragraph(s), {} from memory ({} total)",
-        ai_count, tm_hits, total_paras
+        "novel translated: {} new AI paragraph(s), {} from memory, {} QA issue(s) left ({} total, quality {})",
+        ai_count, tm_hits, qa_remaining, total_paras, quality_mode
     ));
     let mut te = TextEngine::new();
     let mut record = NovelRecord {
@@ -2439,6 +2804,8 @@ pub fn run_novel_with_log(
         duration_secs: 0.0,
         glossary: glossary_path_used,
         formats: formats.clone(),
+        quality_mode: quality_mode.clone(),
+        qa_remaining,
         pdf: String::new(),
         epub: String::new(),
         md: String::new(),
@@ -2657,6 +3024,8 @@ mod tests {
             author: Some("Tester".into()),
             tone: None,
             json: false,
+            quality: Some("fast".into()),
+            bible: None,
         };
         let rec = run_novel_with_log(&cfg, opts, &|_| {}).unwrap();
         assert_eq!(rec.chapters, 2);

@@ -43,9 +43,10 @@ input (folder / CBZ / image)
 | `ai.rs` | OpenAI-compatible `/chat/completions` client (ureq + rustls), retries/backoff, vision messages, tolerant JSON extraction |
 | `model.rs` | `Bubble`, annotation parsing, style classifier |
 | `annotate.rs` | vision page slicing, coordinate merging/dedupe, corrective retries for malformed vision replies, sidecar loading, demo page generator |
-| `glossary.rs` | `glossary.toml` load/save/discovery/merge, AI glossary extraction and safe JSON parsing |
+| `glossary.rs` | `glossary.toml` load/save/discovery/merge, AI glossary extraction (with retry & compact-output fallback), `story-bible.md` discovery and AI bible extraction |
 | `tm.rs` | persistent translation memory: normalised exact lookup, bounded fuzzy lookup, reuse counters, atomic JSON persistence |
-| `translate.rs` | KUMO Persian scanlation prompt, tone, glossary, page history, batched translation with corrective retry, review pass, auto-shorten pass, offline mock |
+| `translate.rs` | KUMO Persian scanlation prompt (fidelity-first, register/contractions, shorthand), story bible & look-ahead context, batched translation with corrective retry + recursive batch halving, fidelity audit, editor review, ultra critique/revise, QA repair orchestration, Persian orthography polish, auto-shorten, offline mock |
+| `qa.rs` | Heuristic QA checks (untranslated, glossary missing, numbers missing, retained English, length ratio, duplicates) + issue summaries |
 | `text.rs` | cosmic-text shaping/layout/rasterisation for Persian/Arabic, bundled fonts, binary-search auto-fit with overflow reporting |
 | `render.rs` | dominant-colour analysis, stroke diffusion inpaint, glass plates, styling, overflow indices, procedural aura end page |
 | `pdf.rs` | JPEG encoding, streaming minimal PDF writer with long-page splitting + UTF-16 metadata, CBZ writer with `ComicInfo.xml` |
@@ -103,3 +104,34 @@ input (folder / CBZ / image)
 - **Novel pipeline** — `novel.rs` is fully independent of the manga pipeline except for shared TM, glossary, AI client, text engine, JPEG/PDF writer and Config. Rendering uses `TextEngine::measure_prose` + `draw_prose_at` with RTL-aware alignment; a paragraph taller than the column is split at a word boundary, and page breaks happen between paragraphs. EPUB 3 writes `mimetype` first (stored), then container/OPF/nav/NCX/XHTML/CSS/fonts; cover JPEG doubles as `cover-image`.
 - **MCP** — `pipeline::run_translate_with_log`, `run_series_with_log` and `novel::run_novel_with_log` accept a log sink. The MCP server passes a capturing closure (RefCell buffer), never prints to stdout, and returns `{ok, report, logs}` JSON text with `isError` for failures. CLI wrappers print logs to stdout (or stderr with `--json`).
 - **Native pickers & folder reveal** — `/api/pick` invokes PowerShell `System.Windows.Forms` dialogs on Windows, `osascript` on macOS, `zenity`/`kdialog` on Linux; `/api/jobs/open` spawns `explorer`/`open`/`xdg-open` only for tracked job output folders.
+
+## v0.4 quality pipeline
+
+```
+pages ──► cache / sidecar / vision
+             │
+             ▼
+  story-bible.md + glossary.toml + look-ahead + history
+             │
+             ▼
+   draft (fidelity-first prompt, batch halving, corrective retry)
+             │
+      ┌──────┴───────── high/ultra ─────────┐
+      ▼                                     ▼
+ fidelity audit (meaning)          editor review (style)
+      └──────────────┬──────────────────────┘
+                     ▼ ultra
+             critique & revise
+                     ▼ balanced+
+        QA heuristics ──► targeted repair (1–2 rounds)
+                     ▼
+          polish_fa + TM/cache update
+                     ▼
+        render (overflow → shorten → re-render)
+```
+
+- `TranslateCtx` carries mock flag, TM, history, series, quality mode, bible text, look-ahead lines and the log sink, keeping `translate_bubbles` signature stable for pipeline/tests.
+- QA runs purely in Rust (deterministic, free); only flagged lines are sent to the QA Fixer, which is told each exact problem (e.g. missing glossary term, dropped number, overlong line, duplicate). Reports record `quality_mode` and `qa_remaining`.
+- `--translate-only` stops after the cache/report; rendering later reuses the cached polished translation without AI calls.
+- Novel pipeline (`novel.rs`) shares the same quality modes, story bible, look-ahead, Persian polish, QA repair for paragraphs, retry/compaction for glossary & bible extraction.
+- Ultra-tall rendered pages (>65,000 px) are split into JPEG-safe sheets (≤60,000 px) before encoding; `--formats long` merges them back.

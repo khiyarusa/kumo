@@ -3,7 +3,12 @@
 ## Pipeline
 
 1. **Annotations** — each page is either loaded from `<output>/_cache/annotations` (unless `--force`), from a `<stem>.json` sidecar, or annotated by the configured `vision_model`. Tall webtoon pages are sliced into overlapping bands (`~1.9× width`), analyzed separately (with up to two corrective retries if the reply is not valid `{"bubbles":[...]}` JSON), shifted back to full-page normalized 0..1000 coordinates, then deduplicated by text+overlap+centroid distance. `--annotations-only` stops after writing the cache.
-2. **Translation** — bubbles on a page without a translation are first looked up in the **translation memory** (exact normalised match, then a conservative fuzzy match for ≥ 12-char lines of the same kind/target). The rest are translated in batches of up to 60. The prompt encodes the KUMO style guide (below), the series glossary (`glossary.toml` merged with config), optional `extra_rules`, tone (`colloquial`/`formal`) and a short history of recent lines from earlier pages. Invalid replies (wrong count/shape) trigger corrective retries where the model is shown its reply and the exact problem. New translations are recorded in the TM and history; `review = true` enables a second polishing pass.
+2. **Translation (quality engine, v0.4)** — bubbles on a page without a translation are first looked up in the **translation memory** (exact normalised match, then a conservative fuzzy match for ≥ 12-char lines of the same kind/target). The rest are translated in batches of up to 60 with the KUMO style guide (below), series glossary, `extra_rules`, optional **story bible** (`story-bible.md`), look-ahead source lines from the next page, rolling history of earlier lines, and tone (`colloquial`/`formal`). Failed batches split in half recursively; invalid replies (wrong count/shape, Persian guillemets instead of JSON quotes) trigger corrective retries. Quality modes add further stages (see [QUALITY.md](QUALITY.md)):
+   - `fast`: draft only.
+   - `balanced` (default): draft → heuristic **QA** → targeted repair of flagged lines (`untranslated`, `glossary_missing`, `numbers_missing`, `retained_english`, `too_long`/`too_short`, `duplicate`).
+   - `high`: draft → **fidelity audit** (meaning corrections) → **editor review** (polish) → QA repair.
+   - `ultra`: everything in high + **ruthless critique/revise** + up to two QA repair rounds.
+   Final polished lines (not just drafts) are written to the TM and cache. AI output gets Persian orthography polishing (Arabic ي/ك/ة → Persian ی/ک/ه, tatweel removal, `? ;` → `؟ ؛`, comma → `،`, Persian digits, spacing tidy).
 3. **Rendering** — for every bubble:
    - speech / shout: dominant paper colour is estimated; original strokes are detected via a local blurred-background difference, large border blobs (bubble outline/art corners) are ignored, and strokes are filled by iterative diffusion so bubble outlines stay intact.
    - narration / thought / sfx: original lettering is cleaned first, then a rounded translucent dark glass plate is drawn so nothing ghosts through and clean backgrounds stay clean.
@@ -14,6 +19,13 @@
    - **overflow feedback:** if a line still does not fit at the minimum font size (8 px), the renderer reports its index. With `style.auto_shorten = true` (default) KUMO asks the AI for a shorter phrasing, accepts it only if it is shorter, updates the cache, and re-renders from a freshly loaded original image (up to two passes). If the text still overflows, a note is logged and the smaller font is kept.
    - **digits:** AI output for Persian targets is normalised to Persian digits (۰–۹) before caching/rendering/export (including review, shorten and novel output).
 4. **Packaging** — formats come from `[output].formats` or `--formats` (`pdf`, `cbz`, `pages`, `long`; `all` expands to every format). JPEG quality `render.quality`; PDF max page width `render.max_width` (long pages split at 12,000 pt), CBZ with `ComicInfo.xml`; optional end page (`render.end_page`, disabled by `--no-end-page`); `long` merges rendered chapter pages into tall webtoon strip JPEGs (normalised widths, split at 40,000 px, credits page excluded).
+
+## Quality controls
+
+- `style.quality = "fast" | "balanced" | "high" | "ultra"` or `--quality` per run; `style.review = true` forces the editor review pass in any mode.
+- `--translate-only` translates and updates `_cache/annotations` + `kumo-report.json` without rendering; inspect/edit translations, then re-run without `--translate-only` to render from cache (no AI translation calls).
+- `kumo glossary extract <input> --bible` builds/updates `story-bible.md` alongside `glossary.toml`; both are auto-discovered next to chapters/series. Pass `--bible FILE` to override.
+- `qa_remaining` and `quality_mode` are stored in `kumo-report.json` / `novel-report.json` for automated gating.
 
 ## Style buckets
 

@@ -21,6 +21,12 @@ tone = "colloquial"
 review = false
 # If a line overflows its bubble even at the minimum font size, ask AI for a shorter phrasing once
 auto_shorten = true
+# Translation quality mode:
+#   "fast"     = draft only
+#   "balanced" = draft + heuristic QA + targeted repair (default)
+#   "high"     = full editor review pass + QA repair
+#   "ultra"    = review + ruthless critique/revise + up to 2 QA repair rounds
+quality = "balanced"
 # Extra series-specific style rules (list of strings)
 extra_rules = []
 # Glossary applied to every translation (source = target)

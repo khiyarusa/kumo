@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.4.0 — 2026-12-18
+
+**Quality engine & story bible**
+- New `[style].quality` / `--quality fast|balanced|high|ultra` (translate, series, novel, MCP, dashboard setting). `balanced` (default) = draft + heuristic QA + targeted repair; `high` adds **fidelity audit** + **senior editor review**; `ultra` adds **ruthless critique/revise** + up to 2 QA repair rounds.
+- **Fidelity audit** (high/ultra): low-temperature bilingual meaning check that corrects mistranslations, added/dropped details, wrong numbers or singular/plural, lost joke points.
+- **Story bible (`story-bible.md`)**: auto-discovered like `glossary.toml` and injected into manga + novel prompts; generated/updated with `kumo glossary extract <input> --bible` (setting, tone/comedy, characters & speech voices, running gags, continuity notes). `--force` rebuilds cleanly; `--bible FILE` overrides.
+- **Heuristic QA** (`src/qa.rs`, free, Rust-only): catches untranslated/identical lines, missing Persian output, missing glossary terms (ZWNJ-tolerant), dropped numbers (`numbers_missing`), leftover English, too-long/too-short translations, accidental duplicates. Flagged lines are repaired with their exact problem list; reports now include `quality_mode` and `qa_remaining`.
+- **Prompt overhaul**: fidelity-first rules; register per speaker/scene (casual dialogue AND narration use natural spoken contractions in colloquial mode; formal speakers/scenes stay written); natural forms of address («پادشاهم»، «هیونگ‌نیم»); Persian number grammar (no «۳۱ غول‌ها»); S-Rank/rankers/ordinal/scanlation-shorthand conventions; richer EN→FA style examples; page **look-ahead** context.
+- **Persian orthography polish** on all AI output: Arabic ي/ك/ة → Persian ی/ک/ه, tatweel removal, `? ;` → `؟ ؛`, Persian comma between Persian words, Persian digits, spacing cleanup (ZWNJ preserved).
+- **Resilient model output handling**: JSON parser tolerates Persian-guillemet pseudo-JSON (`[«...»]` → `["..."]`); glossary & story-bible extraction retry on invalid/truncated output with higher token budget and compact-output guidance.
+- **Novel quality**: same quality modes, story bible, look-ahead, fidelity-guarded review + critique + QA repair for paragraphs, Persian polish, and post-review/QA TM writes.
+- **`--translate-only`** (translate/series/MCP): translate and update cache/TM/report without rendering — review text first, then render from cache with no extra AI translation calls.
+- **More robust inputs/rendering**: sidecar field aliases (`kind`, `source`, `box`, `translation`, `angle`); extra image formats gif/bmp/tiff; rendered pages taller than JPEG limits (>65,000 px) are split into safe sheets; ultra-long novels/paragraph pagination unchanged.
+- **Benchmarked against the legacy KURU pipeline on Solo Leveling ch. 135** (latest chapter it translated, same model): first pass tied (23 vs 24, 1 tie); after the quality refinements KUMO v0.4 wins **23 vs 15 with 10 ties** in a blind randomized A/B judge over 48 differing lines, and leaves only 2 no-Persian lines (pure ellipses) vs legacy 7. Full report: [docs/QUALITY_EVAL_CH135.md](docs/QUALITY_EVAL_CH135.md). Guide: [docs/QUALITY.md](docs/QUALITY.md).
+- 44 unit/integration tests incl. QA heuristics, orthography polish, number checks, alias sidecars, JSON leniency; UI settings include the quality selector.
+
 ## v0.3.0 — 2026-12-18
 
 **Novel / light-novel pipeline (`kumo novel`)**

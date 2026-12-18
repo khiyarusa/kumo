@@ -12,6 +12,7 @@ mod model;
 mod novel;
 mod pdf;
 mod pipeline;
+mod qa;
 mod render;
 mod text;
 mod tm;
@@ -90,6 +91,9 @@ enum Cmd {
         /// Only produce sidecar annotation JSON (no rendering)
         #[arg(long)]
         annotations_only: bool,
+        /// Translate bubbles and update the cache/report without rendering (review first, render later)
+        #[arg(long)]
+        translate_only: bool,
         /// Explicit series glossary file (otherwise glossary.toml is auto-discovered)
         #[arg(long)]
         glossary: Option<PathBuf>,
@@ -102,6 +106,12 @@ enum Cmd {
         /// Print a machine-readable JSON report on stdout (logs go to stderr)
         #[arg(long)]
         json: bool,
+        /// Translation quality: fast | balanced | high | ultra (default: config style.quality)
+        #[arg(long)]
+        quality: Option<String>,
+        /// Explicit story-bible.md (otherwise auto-discovered like glossary.toml)
+        #[arg(long)]
+        bible: Option<PathBuf>,
     },
     /// Translate every chapter folder / CBZ inside a series folder
     Series {
@@ -125,6 +135,12 @@ enum Cmd {
         /// Print a JSON summary on stdout (logs go to stderr)
         #[arg(long)]
         json: bool,
+        /// Translation quality: fast | balanced | high | ultra
+        #[arg(long)]
+        quality: Option<String>,
+        /// Explicit story-bible.md
+        #[arg(long)]
+        bible: Option<PathBuf>,
     },
     /// Manage a per-series glossary (glossary.toml: names, terms, extra style rules)
     Glossary {
@@ -170,6 +186,12 @@ enum Cmd {
         /// Print a machine-readable JSON report on stdout (logs go to stderr)
         #[arg(long)]
         json: bool,
+        /// Translation quality: fast | balanced | high | ultra
+        #[arg(long)]
+        quality: Option<String>,
+        /// Explicit story-bible.md
+        #[arg(long)]
+        bible: Option<PathBuf>,
     },
     /// Render the offline demo chapter (no API key needed)
     Demo {
@@ -255,6 +277,9 @@ enum GlossaryCmd {
         /// Ignore the existing file and rebuild from scratch
         #[arg(long)]
         force: bool,
+        /// Also build/update a story-bible.md (characters, voices, jokes, continuity) next to the glossary
+        #[arg(long)]
+        bible: bool,
     },
 }
 
@@ -362,7 +387,12 @@ fn run_glossary(cfg: &Config, lang: Lang, file: Option<PathBuf>, cmd: &GlossaryC
             g.save(&path)?;
             println!("✓ rule added  ({})", path.display());
         }
-        GlossaryCmd::Extract { input, out, force } => {
+        GlossaryCmd::Extract {
+            input,
+            out,
+            force,
+            bible: make_bible,
+        } => {
             if !input.exists() {
                 return Err(anyhow!("input not found: {}", input.display()));
             }
@@ -430,6 +460,51 @@ fn run_glossary(cfg: &Config, lang: Lang, file: Option<PathBuf>, cmd: &GlossaryC
                 path.display()
             );
             println!("  +{added} new; next `kumo translate` will pick it up automatically");
+            if *make_bible {
+                let bible_dir = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from("."));
+                let bible_path = bible_dir.join("story-bible.md");
+                let existing_bible = if *force {
+                    String::new()
+                } else {
+                    std::fs::read_to_string(&bible_path).unwrap_or_default()
+                };
+                println!(
+                    "☁️  {} {}",
+                    if lang.is_fa() {
+                        "در حال ساخت/به‌روزرسانی انجیل داستان…"
+                    } else {
+                        "Building / updating the story bible…"
+                    },
+                    bible_path.display()
+                );
+                match glossary::extract_bible(cfg, &texts, &existing_bible, &series, &built) {
+                    Ok(md) => {
+                        glossary::save_bible(&bible_path, &md)?;
+                        println!(
+                            "✓ {} ({} chars) → {}",
+                            if lang.is_fa() {
+                                "انجیل داستان ذخیره شد"
+                            } else {
+                                "Story bible saved"
+                            },
+                            md.chars().count(),
+                            bible_path.display()
+                        );
+                    }
+                    Err(e) => println!(
+                        "⚠️  {}: {e:#}",
+                        if lang.is_fa() {
+                            "ساخت انجیل داستان ناموفق بود"
+                        } else {
+                            "Story bible generation failed"
+                        }
+                    ),
+                }
+            }
         }
     }
     Ok(())
@@ -790,10 +865,13 @@ fn run() -> Result<()> {
             force,
             no_end_page,
             annotations_only,
+            translate_only,
             glossary,
             series,
             formats,
             json,
+            quality,
+            bible,
         } => {
             let (cfg, lang) = load_cfg(&cli)?;
             let opts = pipeline::TranslateOptions {
@@ -807,6 +885,9 @@ fn run() -> Result<()> {
                 series: series.clone(),
                 formats: formats.as_ref().map(|f| vec![f.clone()]),
                 json: *json,
+                quality: quality.clone(),
+                bible: bible.clone(),
+                translate_only: *translate_only,
             };
             pipeline::run_translate(&cfg, opts, lang)?;
         }
@@ -820,6 +901,8 @@ fn run() -> Result<()> {
             glossary,
             formats,
             json,
+            quality,
+            bible,
         } => {
             let (cfg, lang) = load_cfg(&cli)?;
             let opts = pipeline::SeriesOptions {
@@ -832,6 +915,8 @@ fn run() -> Result<()> {
                 glossary: glossary.clone(),
                 formats: formats.as_ref().map(|f| vec![f.clone()]),
                 json: *json,
+                quality: quality.clone(),
+                bible: bible.clone(),
             };
             pipeline::run_series(&cfg, opts, lang)?;
         }
@@ -859,6 +944,8 @@ fn run() -> Result<()> {
             author,
             tone,
             json,
+            quality,
+            bible,
         } => {
             let (cfg, _lang) = load_cfg(&cli)?;
             let opts = novel::NovelOptions {
@@ -873,6 +960,8 @@ fn run() -> Result<()> {
                 author: author.clone(),
                 tone: tone.clone(),
                 json: *json,
+                quality: quality.clone(),
+                bible: bible.clone(),
             };
             novel::run_novel(&cfg, opts)?;
         }

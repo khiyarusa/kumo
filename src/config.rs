@@ -28,6 +28,9 @@ tone = "colloquial"
 review = false
 # When a translation overflows its bubble even at minimum size, ask AI for a shorter phrasing once
 auto_shorten = true
+# Translation quality mode: "fast" (draft only), "balanced" (draft + QA repair, default),
+# "high" (full editor review + QA repair), "ultra" (review + critique/revise + 2 QA repair rounds)
+quality = "balanced"
 # Extra series-specific style rules (list of strings)
 extra_rules = []
 # Glossary applied to every translation (source = target)
@@ -171,6 +174,8 @@ pub struct StyleConfig {
     pub review: bool,
     #[serde(default = "d_true")]
     pub auto_shorten: bool,
+    #[serde(default = "d_quality_mode")]
+    pub quality: String,
     #[serde(default)]
     pub glossary: BTreeMap<String, String>,
     #[serde(default)]
@@ -179,12 +184,16 @@ pub struct StyleConfig {
 fn d_tone() -> String {
     "colloquial".into()
 }
+fn d_quality_mode() -> String {
+    "balanced".into()
+}
 impl Default for StyleConfig {
     fn default() -> Self {
         Self {
             tone: d_tone(),
             review: false,
             auto_shorten: true,
+            quality: d_quality_mode(),
             glossary: BTreeMap::new(),
             extra_rules: Vec::new(),
         }
@@ -394,6 +403,7 @@ impl Default for Config {
                 tone: d_tone(),
                 review: false,
                 auto_shorten: true,
+                quality: d_quality_mode(),
                 glossary: BTreeMap::new(),
                 extra_rules: vec![],
             },

@@ -118,11 +118,14 @@ pub fn tool_defs() -> Vec<Value> {
                 "input": {"type": "string", "description": "Chapter folder, CBZ/ZIP file or single image."},
                 "output": {"type": "string", "description": "Output folder (default: <name>-kumo)."},
                 "mock": {"type": "boolean", "description": "Offline mode: skip AI translation (needs sidecar/cached annotations)."},
+                "translate_only": {"type": "boolean", "description": "Translate bubbles, update cache/TM/report and stop without rendering or packaging (good for reviewing text first; a later run renders from cache)."},
                 "force": {"type": "boolean", "description": "Ignore cached annotations/translations."},
                 "no_end_page": {"type": "boolean", "description": "Do not append the KUMO end page."},
                 "glossary": {"type": "string", "description": "Explicit glossary.toml path (otherwise auto-discovered)."},
                 "series": {"type": "string", "description": "Series name for TM/report provenance."},
-                "formats": {"type": "string", "description": "Comma list: pdf,cbz,pages,long (default from config; pdf is primary)."}
+                "formats": {"type": "string", "description": "Comma list: pdf,cbz,pages,long (default from config; pdf is primary)."},
+                "quality": {"type": "string", "enum": ["fast", "balanced", "high", "ultra"], "description": "Translation quality mode: fast=draft, balanced=draft+QA repair (default), high=editor review+QA, ultra=review+critique+2 QA rounds. Costs more AI calls at high/ultra."},
+                "bible": {"type": "string", "description": "Explicit story-bible.md path (otherwise auto-discovered like glossary.toml)."}
             }),
             &["input"],
         ),
@@ -137,7 +140,9 @@ pub fn tool_defs() -> Vec<Value> {
                 "no_end_page": {"type": "boolean"},
                 "skip_existing": {"type": "boolean", "description": "Skip chapters whose PDF already exists."},
                 "glossary": {"type": "string"},
-                "formats": {"type": "string", "description": "Comma list: pdf,cbz,pages,long."}
+                "formats": {"type": "string", "description": "Comma list: pdf,cbz,pages,long."},
+                "quality": {"type": "string", "enum": ["fast", "balanced", "high", "ultra"], "description": "Translation quality mode."},
+                "bible": {"type": "string", "description": "Explicit story-bible.md path."}
             }),
             &["input"],
         ),
@@ -154,7 +159,9 @@ pub fn tool_defs() -> Vec<Value> {
                 "series": {"type": "string"},
                 "title": {"type": "string", "description": "Override the book title."},
                 "author": {"type": "string", "description": "Override the author."},
-                "tone": {"type": "string", "description": "Tone override: colloquial | formal."}
+                "tone": {"type": "string", "description": "Tone override: colloquial | formal."},
+                "quality": {"type": "string", "enum": ["fast", "balanced", "high", "ultra"], "description": "Translation quality mode."},
+                "bible": {"type": "string", "description": "Explicit story-bible.md path."}
             }),
             &["input"],
         ),
@@ -278,7 +285,7 @@ fn call_tool(server: &McpServer, name: &str, a: &Value) -> Result<(String, bool)
                 "vision_model": cfg.ai.vision_model,
                 "glossary_terms": cfg.style.glossary.len(),
                 "extra_rules": cfg.style.extra_rules.len(),
-                "style": {"tone": cfg.style.tone, "review": cfg.style.review, "auto_shorten": cfg.style.auto_shorten},
+                "style": {"tone": cfg.style.tone, "review": cfg.style.review, "auto_shorten": cfg.style.auto_shorten, "quality": cfg.style.quality},
                 "output_formats": cfg.output.formats,
                 "novel": {"formats": cfg.novel.formats, "page_width": cfg.novel.page_width, "page_height": cfg.novel.page_height},
                 "dream_workspace": cfg.dream.workspace,
@@ -348,6 +355,8 @@ fn call_tool(server: &McpServer, name: &str, a: &Value) -> Result<(String, bool)
                 glossary: arg_str(a, "glossary").map(PathBuf::from),
                 formats: arg_formats(a, "formats"),
                 json: false,
+                quality: arg_str(a, "quality"),
+                bible: arg_str(a, "bible").map(PathBuf::from),
             };
             let summary = pipeline::run_series_with_log(&cfg, opts, lang, &log)?;
             let v = json!({
@@ -375,6 +384,8 @@ fn call_tool(server: &McpServer, name: &str, a: &Value) -> Result<(String, bool)
                 author: arg_str(a, "author"),
                 tone: arg_str(a, "tone"),
                 json: false,
+                quality: arg_str(a, "quality"),
+                bible: arg_str(a, "bible").map(PathBuf::from),
             };
             let rec = novel::run_novel_with_log(&cfg, opts, &log)?;
             let v = json!({
@@ -649,6 +660,9 @@ fn base_translate_opts(input: &str, a: &Value, cfg: &Config) -> Result<Translate
         series: arg_str(a, "series"),
         formats: arg_formats(a, "formats"),
         json: false,
+        quality: arg_str(a, "quality"),
+        bible: arg_str(a, "bible").map(PathBuf::from),
+        translate_only: arg_bool(a, "translate_only"),
     })
 }
 

@@ -164,7 +164,7 @@ pub fn extract_json(text: &str) -> Result<Value> {
         }
         s = s.trim().to_string();
     }
-    if let Ok(v) = serde_json::from_str::<Value>(&s) {
+    if let Some(v) = parse_json_lenient(&s) {
         return Ok(v);
     }
     // find first { or [ and matching last } or ]
@@ -183,12 +183,46 @@ pub fn extract_json(text: &str) -> Result<Value> {
         bail!("invalid JSON span in AI response");
     }
     let slice = &s[start..=end];
-    serde_json::from_str::<Value>(slice).with_context(|| {
-        format!(
+    parse_json_lenient(slice).ok_or_else(|| {
+        anyhow!(
             "invalid JSON from AI: {}",
             slice.chars().take(160).collect::<String>()
         )
     })
+}
+
+/// Parse JSON, tolerating models that use Persian guillemets «...» or curly quotes instead of
+/// ASCII double quotes (e.g. `[«سلام»]` → `["سلام"]`). Only applied when strict parsing fails.
+fn parse_json_lenient(slice: &str) -> Option<Value> {
+    if let Ok(v) = serde_json::from_str::<Value>(slice) {
+        return Some(v);
+    }
+    let mut fixed = String::with_capacity(slice.len());
+    let mut in_ascii_string = false;
+    let mut escaped = false;
+    for c in slice.chars() {
+        if in_ascii_string {
+            fixed.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_ascii_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_ascii_string = true;
+                fixed.push('"');
+            }
+            '«' | '»' | '“' | '”' => fixed.push('"'),
+            '‘' | '’' => fixed.push('\''),
+            _ => fixed.push(c),
+        }
+    }
+    serde_json::from_str::<Value>(&fixed).ok()
 }
 
 #[cfg(test)]
@@ -201,5 +235,11 @@ mod tests {
         let v2 = extract_json("Here you go: [1, 2, 3] thanks").unwrap();
         assert_eq!(v2.as_array().unwrap().len(), 3);
         assert!(extract_json("no json here").is_err());
+        // models sometimes wrap strings in Persian guillemets instead of JSON quotes
+        let v3 = extract_json("[«گاردت رو پایین نیار!»]").unwrap();
+        assert_eq!(v3[0], "گاردت رو پایین نیار!");
+        // normal JSON strings containing guillemets are not altered
+        let v4 = extract_json(r#"["سلام «دنیا»"]"#).unwrap();
+        assert_eq!(v4[0], "سلام «دنیا»");
     }
 }

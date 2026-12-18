@@ -199,6 +199,9 @@ fn run_translate_flow(cfg: &Config, lang: Lang) -> Result<()> {
             Some(vec![fmts])
         },
         json: false,
+        quality: None,
+        bible: None,
+        translate_only: false,
     };
     match pipeline::run_translate(cfg, opts, lang) {
         Ok(()) => {}
@@ -263,6 +266,8 @@ fn run_series_flow(cfg: &Config, lang: Lang) -> Result<()> {
         glossary: None,
         formats: None,
         json: false,
+        quality: None,
+        bible: None,
     };
     match pipeline::run_series(cfg, opts, lang) {
         Ok(()) => {}
@@ -357,6 +362,8 @@ fn run_novel_flow(cfg: &Config, lang: Lang) -> Result<()> {
         },
         tone: tone_opt,
         json: false,
+        quality: None,
+        bible: None,
     };
     match novel::run_novel(cfg, opts) {
         Ok(()) => {}

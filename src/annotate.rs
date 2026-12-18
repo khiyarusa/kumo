@@ -280,7 +280,7 @@ pub fn is_image_path(p: &Path) -> bool {
             .and_then(|e| e.to_str())
             .map(|s| s.to_lowercase())
             .as_deref(),
-        Some("png" | "jpg" | "jpeg" | "webp")
+        Some("png" | "jpg" | "jpeg" | "jfif" | "webp" | "gif" | "bmp" | "tif" | "tiff")
     )
 }
 

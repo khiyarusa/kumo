@@ -7,18 +7,20 @@ pub struct Bubble {
     #[serde(default)]
     pub id: Option<u32>,
     /// Text in the source language (transcribed by vision AI or sidecar annotations).
+    #[serde(alias = "source", alias = "original", alias = "s")]
     pub text: String,
     /// speech | narration | thought | system | sfx | shout
-    #[serde(rename = "type", default = "d_speech")]
+    #[serde(rename = "type", alias = "kind", default = "d_speech")]
     pub kind: String,
     /// [x0, y0, x1, y1] in 0..1000 page coordinates around the text area.
+    #[serde(alias = "box", alias = "bounds", alias = "rect")]
     pub bbox: [f32; 4],
-    #[serde(default)]
+    #[serde(default, alias = "translation", alias = "translated_text", alias = "t")]
     pub translated: Option<String>,
     #[serde(default)]
     pub skip: bool,
     /// Optional tilt of the bubble/text in degrees (positive = clockwise, clamped to ±45).
-    #[serde(default)]
+    #[serde(default, alias = "angle", alias = "degrees")]
     pub rotation: f32,
 }
 fn d_speech() -> String {
@@ -150,6 +152,17 @@ mod tests {
             serde_json::from_str(r#"{"bubbles":[{"text":"Yo","bbox":[1,2,3,4],"type":"shout"}]}"#)
                 .unwrap();
         assert_eq!(parse_annotations(&wrapped)[0].effective_kind(), "shout");
+    }
+    #[test]
+    fn sidecar_accepts_common_aliases() {
+        let raw = r#"[{"kind":"narration","source":"Once upon a time.","box":[10,20,900,300],"translation":"یکی بود یکی نبود.","angle":-4}]"#;
+        let v: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let b = parse_annotations(&v);
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].effective_kind(), "narration");
+        assert_eq!(b[0].text, "Once upon a time.");
+        assert_eq!(b[0].translation(), "یکی بود یکی نبود.");
+        assert_eq!(b[0].rotation, -4.0);
     }
     #[test]
     fn classify_styles() {
