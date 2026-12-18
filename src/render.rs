@@ -605,14 +605,7 @@ pub fn clean_bubble_lettering(
     // Adaptive glyph-core segmentation: pick the strictest threshold pass whose enclosed
     // glyph blobs cover a meaningful part of the text box. The strict pass keeps glowing
     // outlines and gradient panels separate; lower-contrast lettering falls back cleanly.
-    let passes: [(i32, i32); 6] = [
-        (200, 200),
-        (160, 160),
-        (130, 130),
-        (100, 100),
-        (75, 75),
-        (55, 60),
-    ];
+    let passes: [(i32, i32); 5] = [(200, 200), (160, 160), (130, 130), (100, 100), (75, 75)];
     let dark_paper = luma(bg) <= 110.0;
     let grow_radius = if dark_paper {
         ((r.w.min(r.h) * 0.28).clamp(12.0, 32.0)) as u16
@@ -634,8 +627,11 @@ pub fn clean_bubble_lettering(
             in_region[y * cw + x] = true;
         }
     }
-    let mut selected: Option<(Vec<bool>, Vec<u32>, Vec<bool>)> = None;
-    let mut fallback_candidate: Option<(Vec<bool>, Vec<u32>, Vec<bool>)> = None;
+    let mut core_union = vec![false; n];
+    let mut base_labels: Option<Vec<u32>> = None;
+    let mut base_allowed: Option<Vec<bool>> = None;
+    let mut fallback_labels: Option<Vec<u32>> = None;
+    let mut fallback_allowed: Option<Vec<bool>> = None;
     let mut fallback_cnt = 0usize;
     for &(dom_thr, blur_thr) in &passes {
         let fg: Vec<bool> = (0..n)
@@ -726,7 +722,6 @@ pub fn clean_bubble_lettering(
             }
             qual[l] = true;
         }
-        let mut core = vec![false; n];
         let mut cnt = 0usize;
         // Only glyphs inside the text box are lettering; dark arcs of the bubble outline that
         // cross the crop padding are artwork and must never enter the cleanup mask.
@@ -735,7 +730,7 @@ pub fn clean_bubble_lettering(
                 let i = y * cw + x;
                 let fl = fg_labels[i] as usize;
                 if fl > 0 && qual[fl] {
-                    core[i] = true;
+                    core_union[i] = true;
                     cnt += 1;
                 }
             }
@@ -743,21 +738,27 @@ pub fn clean_bubble_lettering(
         if cnt < 2 {
             continue;
         }
-        if fallback_candidate.is_none() || cnt > fallback_cnt {
-            fallback_cnt = cnt;
-            fallback_candidate = Some((core.clone(), bg_labels.clone(), allowed_bg.clone()));
+        if base_labels.is_none() && cnt * 1000 >= rect_area * 80 {
+            base_labels = Some(bg_labels.clone());
+            base_allowed = Some(allowed_bg.clone());
         }
-        if cnt * 1000 >= rect_area * 80 {
-            selected = Some((core, bg_labels, allowed_bg));
-            break;
+        if fallback_labels.is_none() || cnt > fallback_cnt {
+            fallback_cnt = cnt;
+            fallback_labels = Some(bg_labels.clone());
+            fallback_allowed = Some(allowed_bg.clone());
         }
     }
-    let Some((core, bg_labels, allowed_bg)) = selected.or(fallback_candidate) else {
+    let (bg_labels, allowed_bg) = if let (Some(l), Some(a)) = (base_labels, base_allowed) {
+        (l, a)
+    } else if let (Some(l), Some(a)) = (fallback_labels, fallback_allowed) {
+        (l, a)
+    } else {
         clean_fallback_rect(
             img, &rgb, &ddom, &dblur, cw, ch, cx0, cy0, rx0c, ry0c, rx1c, ry1c, bg,
         );
         return;
     };
+    let core = core_union;
     let raw_count = core.iter().filter(|&&c| c).count();
     if raw_count < 2 {
         clean_fallback_rect(
@@ -769,6 +770,32 @@ pub fn clean_bubble_lettering(
         let bl = bg_labels[i] as usize;
         bl > 0 && allowed_bg.get(bl).copied().unwrap_or(false)
     };
+    // True paper tone for dark/glowing bubbles: the mean of the darkest 12% of this
+    // bubble's paper pixels. A plain median can be skewed bright by a large glow around the
+    // lettering (turning clean black paper brown), which used to create visible fill patches.
+    let mut fill_bg = bg;
+    if dark_paper {
+        let mut lum_pixels: Vec<(u8, [u8; 3])> = Vec::new();
+        for i in 0..n {
+            if is_allowed(i) && in_region[i] {
+                let c = rgb[i];
+                let yv = (c[0] as u32 * 77 + c[1] as u32 * 150 + c[2] as u32 * 29) >> 8;
+                lum_pixels.push((yv as u8, c));
+            }
+        }
+        if lum_pixels.len() >= 16 {
+            lum_pixels.sort_by_key(|x| x.0);
+            let take = (lum_pixels.len() * 12 / 100).max(8);
+            let mut sum = [0u32; 3];
+            for (_, c) in lum_pixels.iter().take(take) {
+                sum[0] += c[0] as u32;
+                sum[1] += c[1] as u32;
+                sum[2] += c[2] as u32;
+            }
+            let d = |v: u32| (v / take as u32) as u8;
+            fill_bg = [d(sum[0]), d(sum[1]), d(sum[2])];
+        }
+    }
     // Spatial distance from the core lettering (Chebyshev BFS over the whole crop, capped).
     let mut dist = vec![u16::MAX; n];
     let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
@@ -811,33 +838,44 @@ pub fn clean_bubble_lettering(
         }
         let mut valid_est = vec![false; n];
         let mut est_count = 0usize;
-        for &max_dom in &[40i32, 75, 110, 170, 257] {
-            valid_est.fill(false);
-            est_count = 0;
-            for i in 0..n {
-                if is_allowed(i) && in_region[i] && !core[i] && !zone[i] && ddom[i] <= max_dom {
-                    valid_est[i] = true;
-                    est_count += 1;
-                }
-            }
-            if est_count >= 8 {
-                break;
+        for i in 0..n {
+            if is_allowed(i) && in_region[i] && !core[i] && !zone[i] {
+                valid_est[i] = true;
+                est_count += 1;
             }
         }
         if est_count < 8 {
+            // tight bubble: use paper pixels around the glyph cores; the estimator ignores
+            // core holes and keeps only this bubble's own paper colours
             valid_est.fill(false);
             for i in 0..n {
-                if is_allowed(i) && in_region[i] && !core[i] && !zone[i] {
+                if is_allowed(i) && in_region[i] && !core[i] {
                     valid_est[i] = true;
                 }
             }
         }
         let mut est = rgb.clone();
-        pyramid_fill(&mut est, &valid_est, &zone, cw, ch, bg);
-        const RESIDUAL_T: i32 = 10;
-        for i in 0..n {
-            if zone[i] && !target[i] && rgb_dist(rgb[i], est[i]) > RESIDUAL_T {
-                target[i] = true;
+        if est_count < 8 || est_count * 3 < zone.iter().filter(|&&z| z).count() {
+            // Dense zone (lettering + glow fills almost the whole bubble): no trustworthy
+            // outside paper ring — use the bubble's darkest paper tone directly.
+            for i in 0..n {
+                if zone[i] {
+                    est[i] = fill_bg;
+                }
+            }
+            const UNIFORM_RESIDUAL_T: i32 = 12;
+            for i in 0..n {
+                if zone[i] && !target[i] && rgb_dist(rgb[i], est[i]) > UNIFORM_RESIDUAL_T {
+                    target[i] = true;
+                }
+            }
+        } else {
+            pyramid_fill(&mut est, &valid_est, &zone, cw, ch, fill_bg);
+            const RESIDUAL_T: i32 = 10;
+            for i in 0..n {
+                if zone[i] && !target[i] && rgb_dist(rgb[i], est[i]) > RESIDUAL_T {
+                    target[i] = true;
+                }
             }
         }
     } else {
@@ -936,12 +974,12 @@ pub fn clean_bubble_lettering(
                 let y = i / cw;
                 let x = i % cw;
                 *img.get_pixel_mut((cx0 + x as i32) as u32, (cy0 + y as i32) as u32) =
-                    Rgba([bg[0], bg[1], bg[2], 255]);
+                    Rgba([fill_bg[0], fill_bg[1], fill_bg[2], 255]);
             }
         }
         return;
     }
-    pyramid_fill(&mut rgb, &valid, &target, cw, ch, bg);
+    pyramid_fill(&mut rgb, &valid, &target, cw, ch, fill_bg);
     for y in 0..ch {
         for x in 0..cw {
             let i = y * cw + x;

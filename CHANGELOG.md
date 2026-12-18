@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.1 — 2026-12-18
+
+- **Cleaner hardening after real-chapter visual QA**:
+  - union of enclosed glyph components across the threshold ladder (dim/glowing words that only appear at lower thresholds are fully erased, while glows cannot merge with bubble outlines),
+  - glyph cores are clipped to the text box so dark arcs of bubble outlines crossing the crop border are never erased,
+  - dark/glowing bubbles use the mean of the darkest 12% of their own paper pixels as the true paper tone (a median skewed by glow could turn black paper brown and leave a rectangular patch) and a uniform-paper path when the glow fills the whole bubble,
+  - light tinted bubbles estimate local paper from a ring around the cores and grow only through genuinely deviant pixels (white fill inside outlined captions erased; tinted gradients untouched).
+- Re-verified on ch. 130–134 bubble crops: no ghost English, no rectangular fill patches, no outline notches, no background bleed.
+
 ## v0.6.0 — 2026-12-18
 
 **Precision lettering removal — like erasing glyphs by hand, not dropping rectangles**
