@@ -70,319 +70,885 @@ pub fn dominant_color(img: &RgbaImage, r: Rect) -> [u8; 3] {
     ]
 }
 
-/// Erase original lettering inside rect using a local blurred-background estimate + stroke mask + diffusion inpaint.
-/// Keeps bubble outlines and artwork corners intact (no rectangular white patches).
-#[cfg(test)]
-pub fn clean_text_region(img: &mut RgbaImage, r: Rect) {
-    clean_text_region_with_bg(img, r, None);
+/// Robust paper/background colour for a bubble: per-channel median over the text box plus a
+/// small margin. Unlike a colour histogram mode, this is not fooled by large white/bright
+/// lettering filling most of the tight OCR box, and it handles gradients/glow cleanly.
+pub fn paper_background(img: &RgbaImage, r: Rect) -> [u8; 3] {
+    let iw = img.width() as i32;
+    let ih = img.height() as i32;
+    let pad = (r.w.min(r.h) * 0.12).clamp(8.0, 24.0) as i32;
+    let x0 = (r.x as i32 - pad).clamp(0, iw);
+    let y0 = (r.y as i32 - pad).clamp(0, ih);
+    let x1 = ((r.x + r.w) as i32 + pad).clamp(0, iw);
+    let y1 = ((r.y + r.h) as i32 + pad).clamp(0, ih);
+    if x1 <= x0 || y1 <= y0 {
+        return dominant_color(img, r);
+    }
+    let mut rs: Vec<u8> = Vec::new();
+    let mut gs: Vec<u8> = Vec::new();
+    let mut bs: Vec<u8> = Vec::new();
+    let step = (((x1 - x0) * (y1 - y0)) / 40_000).max(1);
+    let mut counter = 0i32;
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            if counter % step == 0 {
+                let p = img.get_pixel(x as u32, y as u32);
+                rs.push(p[0]);
+                gs.push(p[1]);
+                bs.push(p[2]);
+            }
+            counter += 1;
+            x += 1;
+        }
+        y += 1;
+    }
+    if rs.is_empty() {
+        return dominant_color(img, r);
+    }
+    rs.sort_unstable();
+    gs.sort_unstable();
+    bs.sort_unstable();
+    let mid = rs.len() / 2;
+    [rs[mid], gs[mid], bs[mid]]
 }
 
-/// Same as `clean_text_region` but optionally reuses a previously measured dominant colour.
+/// Erase original lettering inside `r` using the current image as both source and target.
+#[cfg(test)]
+pub fn clean_text_region(img: &mut RgbaImage, r: Rect) {
+    let orig = img.clone();
+    clean_bubble_lettering(img, &orig, r, None);
+}
+
+/// Legacy test wrapper: copies the image so detection and inpainting never see a half-cleaned page.
+#[cfg(test)]
 pub fn clean_text_region_with_bg(img: &mut RgbaImage, r: Rect, bg_hint: Option<[u8; 3]>) {
-    let (iw, ih) = (img.width() as i32, img.height() as i32);
-    let x0 = (r.x as i32).clamp(0, iw);
-    let y0 = (r.y as i32).clamp(0, ih);
-    let x1 = ((r.x + r.w) as i32).clamp(0, iw);
-    let y1 = ((r.y + r.h) as i32).clamp(0, ih);
-    if x1 - x0 < 4 || y1 - y0 < 4 {
-        return;
-    }
-    // crop with padding for the local background estimate
-    let pad = 10i32;
-    let cx0 = (x0 - pad).max(0);
-    let cy0 = (y0 - pad).max(0);
-    let cx1 = (x1 + pad).min(iw);
-    let cy1 = (y1 + pad).min(ih);
-    let cw = (cx1 - cx0) as u32;
-    let ch = (cy1 - cy0) as u32;
-    let mut crop = RgbaImage::new(cw, ch);
-    for yy in 0..ch {
-        for xx in 0..cw {
-            *crop.get_pixel_mut(xx, yy) =
-                *img.get_pixel((cx0 + xx as i32) as u32, (cy0 + yy as i32) as u32);
-        }
-    }
-    let blurred = image::imageops::blur(&crop, 4.5);
-    let (bw, bh) = ((x1 - x0) as usize, (y1 - y0) as usize);
-    let ox = (x0 - cx0) as usize;
-    let oy = (y0 - cy0) as usize;
-    let bg = bg_hint.unwrap_or_else(|| dominant_color(img, r));
-    let inset_x = (bw / 60).clamp(1, 4);
-    let inset_y = (bh / 60).clamp(1, 4);
-    let mut mask = vec![false; bw * bh];
-    let mut masked_n = 0usize;
-    for yy in inset_y..bh.saturating_sub(inset_y) {
-        for xx in inset_x..bw.saturating_sub(inset_x) {
-            let p = img.get_pixel((x0 + xx as i32) as u32, (y0 + yy as i32) as u32);
-            let b = blurred.get_pixel((ox + xx) as u32, (oy + yy) as u32);
-            let dblur = (p[0] as i32 - b[0] as i32)
-                .abs()
-                .max((p[1] as i32 - b[1] as i32).abs())
-                .max((p[2] as i32 - b[2] as i32).abs());
-            // text strokes differ from the flat bubble paper or from their local background.
-            // The dominant-colour test is essential for thick / glowing lettering whose
-            // interiors match the local blur (the old blur-only test left ghosts inside glyphs).
-            let ddom = (p[0] as i32 - bg[0] as i32)
-                .abs()
-                .max((p[1] as i32 - bg[1] as i32).abs())
-                .max((p[2] as i32 - bg[2] as i32).abs());
-            if ddom > 22 || dblur > 36 {
-                mask[yy * bw + xx] = true;
-                masked_n += 1;
-            }
-        }
-    }
-    if masked_n == 0 {
-        return;
-    }
-    // connected components: drop tiny speckles
-    let mut seen = vec![false; bw * bh];
-    let mut mask2 = vec![false; bw * bh];
-    for start in 0..bw * bh {
-        if !mask[start] || seen[start] {
+    let orig = img.clone();
+    clean_bubble_lettering(img, &orig, r, bg_hint);
+}
+
+fn rgb_dist(a: [u8; 3], b: [u8; 3]) -> i32 {
+    (a[0] as i32 - b[0] as i32)
+        .abs()
+        .max((a[1] as i32 - b[1] as i32).abs())
+        .max((a[2] as i32 - b[2] as i32).abs())
+}
+
+#[derive(Clone, Copy)]
+struct BlobInfo {
+    area: usize,
+    touches_border: bool,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+}
+
+/// Connected-component labelling for a boolean mask (4- or 8-connected).
+fn label_blobs(mask: &[bool], w: usize, h: usize, conn8: bool) -> (Vec<u32>, Vec<BlobInfo>) {
+    let n = w * h;
+    let mut labels = vec![0u32; n];
+    let mut infos = vec![BlobInfo {
+        area: 0,
+        touches_border: false,
+        x0: 0,
+        y0: 0,
+        x1: 0,
+        y1: 0,
+    }];
+    let neigh4 = [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)];
+    let neigh8 = [
+        (-1i32, -1i32),
+        (0, -1),
+        (1, -1),
+        (-1, 0),
+        (1, 0),
+        (-1, 1),
+        (0, 1),
+        (1, 1),
+    ];
+    let neigh: &[(i32, i32)] = if conn8 { &neigh8 } else { &neigh4 };
+    let mut stack: Vec<u32> = Vec::new();
+    for start in 0..n {
+        if !mask[start] || labels[start] != 0 {
             continue;
         }
-        let mut stack = vec![start];
-        seen[start] = true;
-        let mut comp = Vec::new();
-        while let Some(ix) = stack.pop() {
-            comp.push(ix);
-            let xx = (ix % bw) as i32;
-            let yy = (ix / bw) as i32;
-            for (dx, dy) in [
-                (-1i32, 0i32),
-                (1, 0),
-                (0, -1),
-                (0, 1),
-                (-1, -1),
-                (-1, 1),
-                (1, -1),
-                (1, 1),
-            ] {
-                let nx = xx + dx;
-                let ny = yy + dy;
-                if nx < 0 || ny < 0 || nx >= bw as i32 || ny >= bh as i32 {
+        let id = infos.len() as u32;
+        let mut info = BlobInfo {
+            area: 0,
+            touches_border: false,
+            x0: w,
+            y0: h,
+            x1: 0,
+            y1: 0,
+        };
+        labels[start] = id;
+        stack.push(start as u32);
+        while let Some(idx) = stack.pop() {
+            let i = idx as usize;
+            let x = i % w;
+            let y = i / w;
+            info.area += 1;
+            if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
+                info.touches_border = true;
+            }
+            if x < info.x0 {
+                info.x0 = x;
+            }
+            if x > info.x1 {
+                info.x1 = x;
+            }
+            if y < info.y0 {
+                info.y0 = y;
+            }
+            if y > info.y1 {
+                info.y1 = y;
+            }
+            for &(dx, dy) in neigh {
+                let nx = x as i32 + dx;
+                let ny = y as i32 + dy;
+                if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
                     continue;
                 }
-                let ni = ny as usize * bw + nx as usize;
-                if mask[ni] && !seen[ni] {
-                    seen[ni] = true;
-                    stack.push(ni);
+                let j = ny as usize * w + nx as usize;
+                if mask[j] && labels[j] == 0 {
+                    labels[j] = id;
+                    stack.push(j as u32);
                 }
             }
         }
-        // OCR / vision boxes hug the lettering tightly, so glyph components often reach the
-        // sampled border. Do not discard border-touching blobs as "artwork" — that rejected
-        // the whole text line in tight bubbles and left the original lettering on screen.
-        if comp.len() >= 3 {
-            for ix in comp {
-                mask2[ix] = true;
-            }
-        }
+        infos.push(info);
     }
-    mask = mask2;
-    if !mask.iter().any(|&m| m) {
+    (labels, infos)
+}
+
+/// Relax unknown pixels (weight == 0) by averaging their neighbours; known pixels stay fixed.
+fn relax_unknown(w: usize, h: usize, wt: &[f32], colors: &mut Vec<[f32; 3]>, iters: usize) {
+    if w == 0 || h == 0 {
         return;
     }
-    // dilate 5px so soft glow / antialiasing around lettering is erased too
-    let mut dil = mask.clone();
-    for _ in 0..5 {
-        let prev = dil.clone();
-        for yy in 1..bh.saturating_sub(1) {
-            for xx in 1..bw.saturating_sub(1) {
-                if prev[yy * bw + xx] {
-                    for (dx, dy) in [
-                        (-1i32, 0i32),
-                        (1, 0),
-                        (0, -1),
-                        (0, 1),
-                        (-1, -1),
-                        (-1, 1),
-                        (1, -1),
-                        (1, 1),
-                    ] {
-                        let nx = (xx as i32 + dx) as usize;
-                        let ny = (yy as i32 + dy) as usize;
-                        dil[ny * bw + nx] = true;
+    let mut tmp = colors.clone();
+    for _ in 0..iters {
+        tmp.copy_from_slice(colors);
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                if wt[i] > 0.0 {
+                    continue;
+                }
+                let mut s = [0f32; 3];
+                let mut n = 0.0f32;
+                for dy in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let nx = x as i32 + dx;
+                        let ny = y as i32 + dy;
+                        if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                            continue;
+                        }
+                        let q = colors[ny as usize * w + nx as usize];
+                        s[0] += q[0];
+                        s[1] += q[1];
+                        s[2] += q[2];
+                        n += 1.0;
+                    }
+                }
+                if n > 0.0 {
+                    tmp[i] = [s[0] / n, s[1] / n, s[2] / n];
+                }
+            }
+        }
+        std::mem::swap(colors, &mut tmp);
+    }
+}
+
+/// Multi-scale (pyramid) harmonic inpainting: fills `target` pixels of `px` smoothly using
+/// **only** colours from `valid` pixels. Large holes are solved coarse-to-fine, preserving
+/// paper gradients without flat patches or colours bleeding in from outside the bubble.
+fn pyramid_fill(
+    px: &mut [[u8; 3]],
+    valid: &[bool],
+    target: &[bool],
+    w: usize,
+    h: usize,
+    fallback: [u8; 3],
+) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    struct Lev {
+        w: usize,
+        h: usize,
+        wt: Vec<f32>,
+        col: Vec<[f32; 3]>,
+    }
+    let n = w * h;
+    let mut wt = vec![0f32; n];
+    let mut col = vec![[0f32; 3]; n];
+    for i in 0..n {
+        if valid[i] && !target[i] {
+            wt[i] = 1.0;
+            let c = px[i];
+            col[i] = [c[0] as f32, c[1] as f32, c[2] as f32];
+        }
+    }
+    let mut levs = vec![Lev { w, h, wt, col }];
+    while levs.len() < 8 {
+        let (lw, lh) = {
+            let last = levs.last().unwrap();
+            if last.w <= 4 || last.h <= 4 {
+                break;
+            }
+            (last.w, last.h)
+        };
+        let nw = lw.div_ceil(2);
+        let nh = lh.div_ceil(2);
+        let mut nwt = vec![0f32; nw * nh];
+        let mut ncol = vec![[0f32; 3]; nw * nh];
+        {
+            let last = levs.last().unwrap();
+            for y in 0..lh {
+                for x in 0..lw {
+                    let i = y * lw + x;
+                    let ww = last.wt[i];
+                    if ww > 0.0 {
+                        let di = (y / 2) * nw + (x / 2);
+                        let c = last.col[i];
+                        nwt[di] += ww;
+                        ncol[di][0] += c[0] * ww;
+                        ncol[di][1] += c[1] * ww;
+                        ncol[di][2] += c[2] * ww;
                     }
                 }
             }
         }
+        for i in 0..nw * nh {
+            let ww = nwt[i];
+            if ww > 0.0 {
+                ncol[i][0] /= ww;
+                ncol[i][1] /= ww;
+                ncol[i][2] /= ww;
+            }
+        }
+        levs.push(Lev {
+            w: nw,
+            h: nh,
+            wt: nwt,
+            col: ncol,
+        });
     }
-    // diffusion inpaint: only masked pixels change; valid pixels stay untouched.
-    // Optimised: iterate only over masked pixels with two reusable buffers (no per-pass clones).
-    let masked: Vec<usize> = dil
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &m)| if m { Some(i) } else { None })
-        .collect();
-    if masked.is_empty() {
+    let last_idx = levs.len() - 1;
+    let (cw, ch) = (levs[last_idx].w, levs[last_idx].h);
+    let mut sum = [0f32; 3];
+    let mut sw = 0f32;
+    for i in 0..cw * ch {
+        let ww = levs[last_idx].wt[i];
+        if ww > 0.0 {
+            let c = levs[last_idx].col[i];
+            sum[0] += c[0] * ww;
+            sum[1] += c[1] * ww;
+            sum[2] += c[2] * ww;
+            sw += ww;
+        }
+    }
+    let avg = if sw > 0.0 {
+        [sum[0] / sw, sum[1] / sw, sum[2] / sw]
+    } else {
+        [fallback[0] as f32, fallback[1] as f32, fallback[2] as f32]
+    };
+    let mut coarse = levs[last_idx].col.clone();
+    for i in 0..cw * ch {
+        if levs[last_idx].wt[i] <= 0.0 {
+            coarse[i] = avg;
+        }
+    }
+    relax_unknown(cw, ch, &levs[last_idx].wt, &mut coarse, 8);
+    for lvl in (0..last_idx).rev() {
+        let lw = levs[lvl].w;
+        let lh = levs[lvl].h;
+        let pw = levs[lvl + 1].w;
+        let ph = levs[lvl + 1].h;
+        let mut cur = vec![[0f32; 3]; lw * lh];
+        for y in 0..lh {
+            for x in 0..lw {
+                let i = y * lw + x;
+                if levs[lvl].wt[i] > 0.0 {
+                    cur[i] = levs[lvl].col[i];
+                } else {
+                    let fx = ((x as f32 + 0.5) * 0.5 - 0.5).clamp(0.0, (pw as f32 - 1.0).max(0.0));
+                    let fy = ((y as f32 + 0.5) * 0.5 - 0.5).clamp(0.0, (ph as f32 - 1.0).max(0.0));
+                    let x0 = fx.floor() as usize;
+                    let y0 = fy.floor() as usize;
+                    let x1 = (x0 + 1).min(pw - 1);
+                    let y1 = (y0 + 1).min(ph - 1);
+                    let tx = fx - x0 as f32;
+                    let ty = fy - y0 as f32;
+                    let c00 = coarse[y0 * pw + x0];
+                    let c10 = coarse[y0 * pw + x1];
+                    let c01 = coarse[y1 * pw + x0];
+                    let c11 = coarse[y1 * pw + x1];
+                    for k in 0..3 {
+                        let a = c00[k] * (1.0 - tx) + c10[k] * tx;
+                        let b = c01[k] * (1.0 - tx) + c11[k] * tx;
+                        cur[i][k] = a * (1.0 - ty) + b * ty;
+                    }
+                }
+            }
+        }
+        let iters = if lvl == 0 { 12 } else { 6 };
+        relax_unknown(lw, lh, &levs[lvl].wt, &mut cur, iters);
+        coarse = cur;
+    }
+    for i in 0..n {
+        if target[i] {
+            let c = coarse[i];
+            px[i] = [
+                c[0].round().clamp(0.0, 255.0) as u8,
+                c[1].round().clamp(0.0, 255.0) as u8,
+                c[2].round().clamp(0.0, 255.0) as u8,
+            ];
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn clean_fallback_rect(
+    img: &mut RgbaImage,
+    rgb: &[[u8; 3]],
+    ddom: &[i32],
+    dblur: &[i32],
+    cw: usize,
+    ch: usize,
+    cx0: i32,
+    cy0: i32,
+    rx0: usize,
+    ry0: usize,
+    rx1: usize,
+    ry1: usize,
+    bg: [u8; 3],
+) {
+    let mut mask = vec![false; cw * ch];
+    for y in ry0..ry1 {
+        for x in rx0..rx1 {
+            let i = y * cw + x;
+            if ddom[i] > 34 || dblur[i] > 40 {
+                mask[i] = true;
+            }
+        }
+    }
+    if !mask.iter().any(|&m| m) {
         return;
     }
-    let read_px = |xx: usize, yy: usize| -> [u8; 4] {
-        let p = img.get_pixel((x0 + xx as i32) as u32, (y0 + yy as i32) as u32);
-        [p[0], p[1], p[2], p[3]]
+    let (labels, infos) = label_blobs(&mask, cw, ch, true);
+    let mut keep = vec![false; infos.len()];
+    for l in 1..infos.len() {
+        if infos[l].area >= 3 {
+            keep[l] = true;
+        }
+    }
+    for i in 0..cw * ch {
+        mask[i] = labels[i] > 0 && keep[labels[i] as usize];
+    }
+    for _ in 0..2 {
+        let prev = mask.clone();
+        for y in ry0..ry1 {
+            for x in rx0..rx1 {
+                let i = y * cw + x;
+                if prev[i] {
+                    continue;
+                }
+                let mut near = false;
+                for dy in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let nx = x as i32 + dx;
+                        let ny = y as i32 + dy;
+                        if nx < rx0 as i32
+                            || ny < ry0 as i32
+                            || nx >= rx1 as i32
+                            || ny >= ry1 as i32
+                        {
+                            continue;
+                        }
+                        if prev[ny as usize * cw + nx as usize] {
+                            near = true;
+                            break;
+                        }
+                    }
+                    if near {
+                        break;
+                    }
+                }
+                if near {
+                    mask[i] = true;
+                }
+            }
+        }
+    }
+    if !mask.iter().any(|&m| m) {
+        return;
+    }
+    let mut valid = vec![false; cw * ch];
+    let mut vcount = 0usize;
+    for y in ry0..ry1 {
+        for x in rx0..rx1 {
+            let i = y * cw + x;
+            if !mask[i] {
+                valid[i] = true;
+                vcount += 1;
+            }
+        }
+    }
+    if vcount < 8 {
+        return;
+    }
+    let mut out = rgb.to_vec();
+    pyramid_fill(&mut out, &valid, &mask, cw, ch, bg);
+    for y in ry0..ry1 {
+        for x in rx0..rx1 {
+            let i = y * cw + x;
+            if mask[i] {
+                let c = out[i];
+                *img.get_pixel_mut((cx0 + x as i32) as u32, (cy0 + y as i32) as u32) =
+                    Rgba([c[0], c[1], c[2], 255]);
+            }
+        }
+    }
+}
+
+/// High-precision lettering removal for one bubble/panel.
+///
+/// 1. Segment the bubble's own paper (background) component on the original page using a
+///    strict foreground threshold, so gradient panels and bubble outlines stay intact.
+/// 2. Keep only foreground blobs that are enclosed islands inside that paper (the lettering);
+///    artwork outlines, dotted texture and neighbouring bubbles are excluded.
+/// 3. Estimate the clean paper under the lettering's neighbourhood from the surrounding paper
+///    pixels (pyramid fill) and add only pixels whose colour deviates from that estimate —
+///    capturing anti-aliasing, soft glow and low-contrast strokes.
+/// 4. Inpaint the mask with pyramid harmonic fill using ONLY paper colours from this bubble.
+///
+/// No rectangular fill patches, no flat squares, no colour bleeding from outside the bubble.
+pub fn clean_bubble_lettering(
+    img: &mut RgbaImage,
+    orig: &RgbaImage,
+    r: Rect,
+    bg_hint: Option<[u8; 3]>,
+) {
+    let iw = orig.width() as i32;
+    let ih = orig.height() as i32;
+    let rx0 = (r.x as i32).clamp(0, iw);
+    let ry0 = (r.y as i32).clamp(0, ih);
+    let rx1 = ((r.x + r.w) as i32).clamp(0, iw);
+    let ry1 = ((r.y + r.h) as i32).clamp(0, ih);
+    if rx1 - rx0 < 4 || ry1 - ry0 < 4 {
+        return;
+    }
+    let pad = 20i32;
+    let cx0 = (rx0 - pad).max(0);
+    let cy0 = (ry0 - pad).max(0);
+    let cx1 = (rx1 + pad).min(iw);
+    let cy1 = (ry1 + pad).min(ih);
+    let cw = (cx1 - cx0) as usize;
+    let ch = (cy1 - cy0) as usize;
+    if cw < 8 || ch < 8 {
+        return;
+    }
+    let mut rgb = vec![[0u8; 3]; cw * ch];
+    let mut crop = RgbaImage::new(cw as u32, ch as u32);
+    for y in 0..ch {
+        for x in 0..cw {
+            let p = orig.get_pixel((cx0 + x as i32) as u32, (cy0 + y as i32) as u32);
+            let c = [p[0], p[1], p[2]];
+            rgb[y * cw + x] = c;
+            crop.put_pixel(x as u32, y as u32, Rgba([c[0], c[1], c[2], 255]));
+        }
+    }
+    let blurred = image::imageops::blur(&crop, 3.6);
+    let bg = bg_hint.unwrap_or_else(|| paper_background(orig, r));
+    let rx0c = (rx0 - cx0) as usize;
+    let ry0c = (ry0 - cy0) as usize;
+    let rx1c = ((rx1 - cx0) as usize).min(cw);
+    let ry1c = ((ry1 - cy0) as usize).min(ch);
+    let rect_area = (rx1c.saturating_sub(rx0c) * ry1c.saturating_sub(ry0c)).max(1);
+    let n = cw * ch;
+    let mut ddom = vec![0i32; n];
+    let mut dblur = vec![0i32; n];
+    for y in 0..ch {
+        for x in 0..cw {
+            let i = y * cw + x;
+            let c = rgb[i];
+            let b = blurred.get_pixel(x as u32, y as u32);
+            let dd = rgb_dist(c, bg);
+            let db = (c[0] as i32 - b[0] as i32)
+                .abs()
+                .max((c[1] as i32 - b[1] as i32).abs())
+                .max((c[2] as i32 - b[2] as i32).abs());
+            ddom[i] = dd;
+            dblur[i] = db;
+        }
+    }
+    let neigh8 = [
+        (-1i32, -1i32),
+        (0, -1),
+        (1, -1),
+        (-1, 0),
+        (1, 0),
+        (-1, 1),
+        (0, 1),
+        (1, 1),
+    ];
+    // Adaptive glyph-core segmentation: pick the strictest threshold pass whose enclosed
+    // glyph blobs cover a meaningful part of the text box. The strict pass keeps glowing
+    // outlines and gradient panels separate; lower-contrast lettering falls back cleanly.
+    let passes: [(i32, i32); 6] = [
+        (200, 200),
+        (160, 160),
+        (130, 130),
+        (100, 100),
+        (75, 75),
+        (55, 60),
+    ];
+    let dark_paper = luma(bg) <= 110.0;
+    let grow_radius = if dark_paper {
+        ((r.w.min(r.h) * 0.28).clamp(12.0, 32.0)) as u16
+    } else {
+        ((r.w.min(r.h) * 0.14).clamp(6.0, 14.0)) as u16
     };
-    // Very dense masks (bold/glowing lettering filling most of the box) are flattened to the
-    // dominant paper colour, matching the legacy scanlation cleaner and avoiding any glow ghost.
-    let density = masked.len() as f32 / (bw * bh).max(1) as f32;
-    if density > 0.60 {
-        for yy in 0..bh {
-            for xx in 0..bw {
-                *img.get_pixel_mut((x0 + xx as i32) as u32, (y0 + yy as i32) as u32) =
+    let margin = if dark_paper {
+        grow_radius as usize
+    } else {
+        8usize
+    };
+    let ix0 = rx0c.saturating_sub(margin);
+    let iy0 = ry0c.saturating_sub(margin);
+    let ix1 = (rx1c + margin).min(cw);
+    let iy1 = (ry1c + margin).min(ch);
+    let mut in_region = vec![false; n];
+    for y in iy0..iy1 {
+        for x in ix0..ix1 {
+            in_region[y * cw + x] = true;
+        }
+    }
+    let mut selected: Option<(Vec<bool>, Vec<u32>, Vec<bool>)> = None;
+    let mut fallback_candidate: Option<(Vec<bool>, Vec<u32>, Vec<bool>)> = None;
+    let mut fallback_cnt = 0usize;
+    for &(dom_thr, blur_thr) in &passes {
+        let fg: Vec<bool> = (0..n)
+            .map(|i| ddom[i] > dom_thr || dblur[i] > blur_thr)
+            .collect();
+        let bgmask: Vec<bool> = fg.iter().map(|&f| !f).collect();
+        let (bg_labels, bg_infos) = label_blobs(&bgmask, cw, ch, false);
+        let mut counts = vec![0usize; bg_infos.len()];
+        for y in ry0c..ry1c {
+            for x in rx0c..rx1c {
+                let l = bg_labels[y * cw + x] as usize;
+                if l > 0 {
+                    counts[l] += 1;
+                }
+            }
+        }
+        let mut paper = 0usize;
+        let mut best = 0usize;
+        for (l, &c) in counts.iter().enumerate().skip(1) {
+            if c > best {
+                best = c;
+                paper = l;
+            }
+        }
+        if paper == 0 || best * 100 < rect_area * 20 {
+            continue;
+        }
+        let hole_limit = (n / 60).max(1500);
+        let mut allowed_bg = vec![false; bg_infos.len()];
+        allowed_bg[paper] = true;
+        for l in 1..bg_infos.len() {
+            if l != paper && !bg_infos[l].touches_border && bg_infos[l].area <= hole_limit {
+                allowed_bg[l] = true;
+            }
+        }
+        let (fg_labels, fg_infos) = label_blobs(&fg, cw, ch, true);
+        let ncomp = fg_infos.len();
+        let mut adj: Vec<Vec<u32>> = vec![Vec::new(); ncomp];
+        for y in 1..ch.saturating_sub(1) {
+            for x in 1..cw.saturating_sub(1) {
+                let i = y * cw + x;
+                let fl = fg_labels[i] as usize;
+                if fl == 0 {
+                    continue;
+                }
+                for &(dx, dy) in &neigh8 {
+                    let nx = x as i32 + dx;
+                    let ny = y as i32 + dy;
+                    if nx < 0 || ny < 0 || nx >= cw as i32 || ny >= ch as i32 {
+                        continue;
+                    }
+                    let bl = bg_labels[ny as usize * cw + nx as usize];
+                    if bl > 0 && !adj[fl].contains(&bl) {
+                        adj[fl].push(bl);
+                    }
+                }
+            }
+        }
+        let mut qual = vec![false; ncomp];
+        let max_comp_area = (rect_area / 4).max(1500);
+        for l in 1..ncomp {
+            let info = &fg_infos[l];
+            if info.touches_border || info.area < 2 || adj[l].is_empty() {
+                continue;
+            }
+            if info.area > max_comp_area {
+                continue;
+            }
+            if !adj[l].contains(&(paper as u32)) {
+                continue;
+            }
+            let mut ok = true;
+            for bl in &adj[l] {
+                if !allowed_bg.get(*bl as usize).copied().unwrap_or(false) {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            // skip long, ultra-thin decorative lines (artwork), keep glyphs and punctuation
+            let bw = info.x1 - info.x0 + 1;
+            let bh = info.y1 - info.y0 + 1;
+            let density = info.area as f32 / (bw * bh).max(1) as f32;
+            if info.area > 80 && density < 0.03 {
+                continue;
+            }
+            qual[l] = true;
+        }
+        let mut core = vec![false; n];
+        let mut cnt = 0usize;
+        // Only glyphs inside the text box are lettering; dark arcs of the bubble outline that
+        // cross the crop padding are artwork and must never enter the cleanup mask.
+        for y in ry0c..ry1c {
+            for x in rx0c..rx1c {
+                let i = y * cw + x;
+                let fl = fg_labels[i] as usize;
+                if fl > 0 && qual[fl] {
+                    core[i] = true;
+                    cnt += 1;
+                }
+            }
+        }
+        if cnt < 2 {
+            continue;
+        }
+        if fallback_candidate.is_none() || cnt > fallback_cnt {
+            fallback_cnt = cnt;
+            fallback_candidate = Some((core.clone(), bg_labels.clone(), allowed_bg.clone()));
+        }
+        if cnt * 1000 >= rect_area * 80 {
+            selected = Some((core, bg_labels, allowed_bg));
+            break;
+        }
+    }
+    let Some((core, bg_labels, allowed_bg)) = selected.or(fallback_candidate) else {
+        clean_fallback_rect(
+            img, &rgb, &ddom, &dblur, cw, ch, cx0, cy0, rx0c, ry0c, rx1c, ry1c, bg,
+        );
+        return;
+    };
+    let raw_count = core.iter().filter(|&&c| c).count();
+    if raw_count < 2 {
+        clean_fallback_rect(
+            img, &rgb, &ddom, &dblur, cw, ch, cx0, cy0, rx0c, ry0c, rx1c, ry1c, bg,
+        );
+        return;
+    }
+    let is_allowed = |i: usize| -> bool {
+        let bl = bg_labels[i] as usize;
+        bl > 0 && allowed_bg.get(bl).copied().unwrap_or(false)
+    };
+    // Spatial distance from the core lettering (Chebyshev BFS over the whole crop, capped).
+    let mut dist = vec![u16::MAX; n];
+    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    for (i, &c) in core.iter().enumerate() {
+        if c {
+            dist[i] = 0;
+            queue.push_back(i);
+        }
+    }
+    while let Some(i) = queue.pop_front() {
+        let d = dist[i];
+        if d >= grow_radius {
+            continue;
+        }
+        let x = (i % cw) as i32;
+        let y = (i / cw) as i32;
+        for &(dx, dy) in &neigh8 {
+            let nx = x + dx;
+            let ny = y + dy;
+            if nx < 0 || ny < 0 || nx >= cw as i32 || ny >= ch as i32 {
+                continue;
+            }
+            let j = ny as usize * cw + nx as usize;
+            if dist[j] == u16::MAX {
+                dist[j] = d + 1;
+                queue.push_back(j);
+            }
+        }
+    }
+    let mut target = core.clone();
+    if dark_paper {
+        // Dark/glowing bubbles, system panels and art boxes: estimate the clean paper near the
+        // lettering from paper-coloured pixels farther away, then erase every contiguous
+        // zone pixel that deviates from that estimate (lettering + soft glow).
+        let mut zone = vec![false; n];
+        for i in 0..n {
+            if is_allowed(i) && in_region[i] && dist[i] <= grow_radius {
+                zone[i] = true;
+            }
+        }
+        let mut valid_est = vec![false; n];
+        let mut est_count = 0usize;
+        for &max_dom in &[40i32, 75, 110, 170, 257] {
+            valid_est.fill(false);
+            est_count = 0;
+            for i in 0..n {
+                if is_allowed(i) && in_region[i] && !core[i] && !zone[i] && ddom[i] <= max_dom {
+                    valid_est[i] = true;
+                    est_count += 1;
+                }
+            }
+            if est_count >= 8 {
+                break;
+            }
+        }
+        if est_count < 8 {
+            valid_est.fill(false);
+            for i in 0..n {
+                if is_allowed(i) && in_region[i] && !core[i] && !zone[i] {
+                    valid_est[i] = true;
+                }
+            }
+        }
+        let mut est = rgb.clone();
+        pyramid_fill(&mut est, &valid_est, &zone, cw, ch, bg);
+        const RESIDUAL_T: i32 = 10;
+        for i in 0..n {
+            if zone[i] && !target[i] && rgb_dist(rgb[i], est[i]) > RESIDUAL_T {
+                target[i] = true;
+            }
+        }
+    } else {
+        // Light paper bubbles: keep the bubble's tinted gradient intact. Estimate the clean
+        // paper from allowed paper pixels outside a thin ring around the glyph cores (so white
+        // fill inside outlined lettering is not used as a background sample), then grow the
+        // mask from the cores through contiguous pixels that deviate strongly from the paper.
+        // Clean tinted paper has residual ~0 and stops the growth — no rectangular patches.
+        let mut ring = (grow_radius / 2).max(2);
+        let mut valid_est = vec![false; n];
+        for _ in 0..3 {
+            valid_est.fill(false);
+            let mut count = 0usize;
+            for i in 0..n {
+                if is_allowed(i) && in_region[i] && !core[i] && dist[i] > ring {
+                    valid_est[i] = true;
+                    count += 1;
+                }
+            }
+            if count >= 8 || ring <= 2 {
+                break;
+            }
+            ring -= 2;
+        }
+        let est_target: Vec<bool> = (0..n).map(|i| in_region[i] && !valid_est[i]).collect();
+        let mut est = rgb.clone();
+        pyramid_fill(&mut est, &valid_est, &est_target, cw, ch, bg);
+        const LIGHT_RESIDUAL_T: i32 = 26;
+        let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+        for (i, &c) in core.iter().enumerate() {
+            if c {
+                queue.push_back(i);
+            }
+        }
+        while let Some(i) = queue.pop_front() {
+            let x = (i % cw) as i32;
+            let y = (i / cw) as i32;
+            for &(dx, dy) in &neigh8 {
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx < 0 || ny < 0 || nx >= cw as i32 || ny >= ch as i32 {
+                    continue;
+                }
+                let j = ny as usize * cw + nx as usize;
+                if in_region[j]
+                    && !target[j]
+                    && dist[j] <= grow_radius
+                    && (is_allowed(j) || core[j])
+                    && rgb_dist(rgb[j], est[j]) > LIGHT_RESIDUAL_T
+                {
+                    target[j] = true;
+                    queue.push_back(j);
+                }
+            }
+        }
+    }
+    // Small 2px dilation inside the paper for the antialiased fringe.
+    for _ in 0..2 {
+        let prev = target.clone();
+        for y in 0..ch {
+            for x in 0..cw {
+                let i = y * cw + x;
+                if prev[i] || !is_allowed(i) || !in_region[i] {
+                    continue;
+                }
+                let mut near = false;
+                for &(dx, dy) in &neigh8 {
+                    let nx = x as i32 + dx;
+                    let ny = y as i32 + dy;
+                    if nx < 0 || ny < 0 || nx >= cw as i32 || ny >= ch as i32 {
+                        continue;
+                    }
+                    if prev[ny as usize * cw + nx as usize] {
+                        near = true;
+                        break;
+                    }
+                }
+                if near {
+                    target[i] = true;
+                }
+            }
+        }
+    }
+    // Final inpaint: only paper pixels (inside this bubble) are valid colour sources.
+    let mut valid = vec![false; n];
+    let mut vcount = 0usize;
+    for i in 0..n {
+        if is_allowed(i) && in_region[i] && !target[i] {
+            valid[i] = true;
+            vcount += 1;
+        }
+    }
+    if vcount < 4 {
+        for (i, &m) in target.iter().enumerate() {
+            if m {
+                let y = i / cw;
+                let x = i % cw;
+                *img.get_pixel_mut((cx0 + x as i32) as u32, (cy0 + y as i32) as u32) =
                     Rgba([bg[0], bg[1], bg[2], 255]);
             }
         }
         return;
     }
-    // Fill erased pixels from their surrounding colours: linear interpolation along rows and
-    // columns (averaged) plus a few smoothing passes. This removes the lettering AND its glow
-    // while preserving smooth paper/panel gradients — no flat blobs and no leftover ghost.
-    let mut pixels: Vec<[u8; 4]> = (0..bw * bh).map(|i| read_px(i % bw, i / bw)).collect();
-    let bg_px = [bg[0], bg[1], bg[2], 255u8];
-    let mut h_est: Vec<Option<[f32; 3]>> = vec![None; bw * bh];
-    let mut v_est: Vec<Option<[f32; 3]>> = vec![None; bw * bh];
-    for y in 0..bh {
-        let mut x = 0usize;
-        while x < bw {
-            if !dil[y * bw + x] {
-                x += 1;
-                continue;
-            }
-            let start = x;
-            while x < bw && dil[y * bw + x] {
-                x += 1;
-            }
-            let end = x;
-            let left = if start > 0 {
-                Some(pixels[y * bw + start - 1])
-            } else {
-                None
-            };
-            let right = if end < bw {
-                Some(pixels[y * bw + end])
-            } else {
-                None
-            };
-            let (lc, rc) = match (left, right) {
-                (Some(l), Some(r)) => (l, r),
-                (Some(l), None) => (l, l),
-                (None, Some(r)) => (r, r),
-                (None, None) => continue,
-            };
-            let span = (end - start + 1) as f32;
-            for (k, xx) in (start..end).enumerate() {
-                let t = (k as f32 + 1.0) / span;
-                h_est[y * bw + xx] = Some([
-                    lc[0] as f32 * (1.0 - t) + rc[0] as f32 * t,
-                    lc[1] as f32 * (1.0 - t) + rc[1] as f32 * t,
-                    lc[2] as f32 * (1.0 - t) + rc[2] as f32 * t,
-                ]);
-            }
-        }
-    }
-    for x in 0..bw {
-        let mut y = 0usize;
-        while y < bh {
-            if !dil[y * bw + x] {
-                y += 1;
-                continue;
-            }
-            let start = y;
-            while y < bh && dil[y * bw + x] {
-                y += 1;
-            }
-            let end = y;
-            let top = if start > 0 {
-                Some(pixels[(start - 1) * bw + x])
-            } else {
-                None
-            };
-            let bot = if end < bh {
-                Some(pixels[end * bw + x])
-            } else {
-                None
-            };
-            let (tc, bc) = match (top, bot) {
-                (Some(t), Some(b)) => (t, b),
-                (Some(t), None) => (t, t),
-                (None, Some(b)) => (b, b),
-                (None, None) => continue,
-            };
-            let span = (end - start + 1) as f32;
-            for (k, yy) in (start..end).enumerate() {
-                let t = (k as f32 + 1.0) / span;
-                v_est[yy * bw + x] = Some([
-                    tc[0] as f32 * (1.0 - t) + bc[0] as f32 * t,
-                    tc[1] as f32 * (1.0 - t) + bc[1] as f32 * t,
-                    tc[2] as f32 * (1.0 - t) + bc[2] as f32 * t,
-                ]);
-            }
-        }
-    }
-    for &idx in &masked {
-        let c = match (h_est[idx], v_est[idx]) {
-            (Some(h), Some(v)) => [
-                ((h[0] + v[0]) * 0.5).round() as u8,
-                ((h[1] + v[1]) * 0.5).round() as u8,
-                ((h[2] + v[2]) * 0.5).round() as u8,
-                255,
-            ],
-            (Some(h), None) => [
-                h[0].round() as u8,
-                h[1].round() as u8,
-                h[2].round() as u8,
-                255,
-            ],
-            (None, Some(v)) => [
-                v[0].round() as u8,
-                v[1].round() as u8,
-                v[2].round() as u8,
-                255,
-            ],
-            (None, None) => bg_px,
-        };
-        pixels[idx] = c;
-    }
-    let mut next = pixels.clone();
-    for _pass in 0..6 {
-        next.copy_from_slice(&pixels);
-        for &idx in &masked {
-            let xx = (idx % bw) as i32;
-            let yy = (idx / bw) as i32;
-            let mut sum = [0u32; 4];
-            let mut n = 0u32;
-            for dy in -1i32..=1 {
-                for dx in -1i32..=1 {
-                    if dx == 0 && dy == 0 {
-                        continue;
-                    }
-                    let nx = xx + dx;
-                    let ny = yy + dy;
-                    if nx < 0 || ny < 0 || nx >= bw as i32 || ny >= bh as i32 {
-                        continue;
-                    }
-                    let q = pixels[ny as usize * bw + nx as usize];
-                    sum[0] += q[0] as u32;
-                    sum[1] += q[1] as u32;
-                    sum[2] += q[2] as u32;
-                    sum[3] += q[3] as u32;
-                    n += 1;
-                }
-            }
-            if n > 0 {
-                let avg = |s: u32| (s / n) as u8;
-                next[idx] = [avg(sum[0]), avg(sum[1]), avg(sum[2]), avg(sum[3])];
-            }
-        }
-        std::mem::swap(&mut pixels, &mut next);
-    }
-    for yy in 0..bh {
-        for xx in 0..bw {
-            let idx = yy * bw + xx;
-            if dil[idx] {
-                let p = [pixels[idx][0], pixels[idx][1], pixels[idx][2], 255];
-                *img.get_pixel_mut((x0 + xx as i32) as u32, (y0 + yy as i32) as u32) = Rgba(p);
+    pyramid_fill(&mut rgb, &valid, &target, cw, ch, bg);
+    for y in 0..ch {
+        for x in 0..cw {
+            let i = y * cw + x;
+            if target[i] {
+                let c = rgb[i];
+                *img.get_pixel_mut((cx0 + x as i32) as u32, (cy0 + y as i32) as u32) =
+                    Rgba([c[0], c[1], c[2], 255]);
             }
         }
     }
@@ -416,7 +982,7 @@ pub fn draw_plate(img: &mut RgbaImage, r: Rect, pad: f32) {
     let x1 = (r.x + r.w + pad) as i32;
     let y1 = (r.y + r.h + pad * 0.8) as i32;
     let rad = (((x1 - x0).min(y1 - y0)) as f32 * 0.22).clamp(6.0, 18.0);
-    let fill = [8u8, 12, 26, 246];
+    let fill = [8u8, 12, 26, 255];
     let border = [125u8, 175, 255, 120];
     for y in y0..=y1 {
         for x in x0..=x1 {
@@ -596,7 +1162,33 @@ pub struct RenderStats {
     pub overflow: Vec<usize>,
 }
 
+struct DrawPrep {
+    bi: usize,
+    rect: Rect,
+    plate: bool,
+    rot: f32,
+    bg: [u8; 3],
+    bg_light: bool,
+    family: &'static str,
+    weight: u16,
+    line_factor: f32,
+    color: [u8; 4],
+    max_lines: usize,
+    shadow: bool,
+    text: String,
+    pad_x: f32,
+    pad_y: f32,
+    inner: Rect,
+    max_size: f32,
+    outline: Option<[u8; 4]>,
+}
+
 /// Render all translated bubbles onto a page image.
+///
+/// Two-phase rendering: first every bubble's original lettering is erased on the untouched
+/// page (precise glyph masks restricted to each bubble's own paper region), then all Persian
+/// text/plates are drawn in a second pass. This guarantees cleaning can never wipe a
+/// neighbour's translated text or blend two bubbles' backgrounds together.
 pub fn render_page(
     mut img: RgbaImage,
     bubbles: &[Bubble],
@@ -604,15 +1196,14 @@ pub fn render_page(
     _cfg: &Config,
 ) -> Result<(RgbaImage, RenderStats)> {
     let (w, h) = (img.width(), img.height());
-    let mut drawn = 0usize;
-    let mut min_font = 999.0f32;
-    let mut overflow: Vec<usize> = Vec::new();
+    let orig = img.clone();
+    let mut prep: Vec<DrawPrep> = Vec::new();
     for (bi, b) in bubbles.iter().enumerate() {
         if b.skip {
             continue;
         }
-        let t = b.translation().trim();
-        if t.is_empty() {
+        let text = b.translation().trim().to_string();
+        if text.is_empty() {
             continue;
         }
         let rect = clamp_rect(&b.bbox, w, h);
@@ -620,7 +1211,7 @@ pub fn render_page(
         let kind = b.effective_kind();
         let plate = matches!(style, Style::Sfx | Style::Thought | Style::Ending)
             || matches!(kind, "narration" | "sfx");
-        let bg = dominant_color(&img, rect);
+        let bg = paper_background(&orig, rect);
         let bg_light = luma(bg) > 128.0;
         let rot = if b.rotation.is_finite() {
             b.rotation.clamp(-45.0, 45.0)
@@ -628,15 +1219,6 @@ pub fn render_page(
             0.0
         };
         let (family, weight, line_factor, color, max_lines, shadow) = if plate {
-            // remove original lettering under the translucent glass plate so nothing ghosts through
-            if matches!(style, Style::Sfx | Style::Thought) {
-                clean_text_region_with_bg(&mut img, rect, Some(bg));
-            }
-            if rot.abs() >= 2.0 {
-                draw_plate_rotated(&mut img, rect, rect.w * 0.035 + 6.0, rot);
-            } else {
-                draw_plate(&mut img, rect, rect.w * 0.035 + 6.0);
-            }
             match style {
                 Style::Sfx => (FAMILY_DISPLAY, 400, 1.25, [224u8, 179, 255, 255], 3, false),
                 Style::Ending => (FAMILY_NASTALIQ, 400, 2.0, [238u8, 244, 248, 255], 2, false),
@@ -644,7 +1226,6 @@ pub fn render_page(
                 _ => (FAMILY_NORMAL, 700, 1.45, [244u8, 248, 255, 255], 6, false),
             }
         } else {
-            clean_text_region_with_bg(&mut img, rect, Some(bg));
             match style {
                 Style::System => (
                     FAMILY_NORMAL,
@@ -709,81 +1290,121 @@ pub fn render_page(
                 ),
             }
         };
-        // keep padding inside the box
         let pad_x = (rect.w * 0.035).max(2.0);
         let pad_y = (rect.h * 0.03).max(2.0);
         let inner = Rect {
             x: rect.x + pad_x,
             y: rect.y + pad_y,
-            w: rect.w - pad_x * 2.0,
-            h: rect.h - pad_y * 2.0,
+            w: (rect.w - pad_x * 2.0).max(2.0),
+            h: (rect.h - pad_y * 2.0).max(2.0),
         };
         let max_size = (rect.h * 0.55)
             .clamp(20.0, 96.0)
             .min(rect.w * 0.5)
             .max(18.0);
-        // contrast halo when the text sits directly on busy artwork (never on glass plates)
-        let outline = if !plate && region_busy_with_bg(&img, rect, bg) > 0.22 {
-            Some(if bg_light {
+        prep.push(DrawPrep {
+            bi,
+            rect,
+            plate,
+            rot,
+            bg,
+            bg_light,
+            family,
+            weight,
+            line_factor,
+            color,
+            max_lines,
+            shadow,
+            text,
+            pad_x,
+            pad_y,
+            inner,
+            max_size,
+            outline: None,
+        });
+    }
+    // Phase 1 — clean original lettering for every non-plate bubble on the untouched page.
+    for p in &prep {
+        if !p.plate {
+            clean_bubble_lettering(&mut img, &orig, p.rect, Some(p.bg));
+        }
+    }
+    // Phase 1b — contrast halos are decided from the cleaned page, before any new text exists.
+    for p in prep.iter_mut() {
+        if !p.plate && region_busy_with_bg(&img, p.rect, p.bg) > 0.22 {
+            p.outline = Some(if p.bg_light {
                 [255u8, 255, 255, 210]
             } else {
                 [4u8, 6, 14, 235]
-            })
-        } else {
-            None
-        };
-        let (px, fits) = if rot.abs() >= 2.0 && rect.w >= 16.0 && rect.h >= 16.0 {
-            // rotated/tilted bubble: render on a transparent layer, rotate, then alpha-blend
-            let lw = rect.w.ceil() as u32;
-            let lh = rect.h.ceil() as u32;
+            });
+        }
+    }
+    // Phase 2 — draw plates and translated text. No cleanup happens here, so neighbouring
+    // bubbles can never erase each other's text or overlap backgrounds.
+    let mut drawn = 0usize;
+    let mut min_font = 999.0f32;
+    let mut overflow: Vec<usize> = Vec::new();
+    for p in &prep {
+        let t = p.text.as_str();
+        if p.plate {
+            // Opaque glass plate: fully hides the original art lettering underneath.
+            if p.rot.abs() >= 2.0 {
+                draw_plate_rotated(&mut img, p.rect, p.rect.w * 0.035 + 6.0, p.rot);
+            } else {
+                draw_plate(&mut img, p.rect, p.rect.w * 0.035 + 6.0);
+            }
+        }
+        let (px, fits) = if p.rot.abs() >= 2.0 && p.rect.w >= 16.0 && p.rect.h >= 16.0 {
+            let lw = p.rect.w.ceil() as u32;
+            let lh = p.rect.h.ceil() as u32;
             let mut layer = RgbaImage::from_pixel(lw, lh, Rgba([0, 0, 0, 0]));
             let layer_rect = Rect {
-                x: pad_x,
-                y: pad_y,
-                w: (lw as f32 - 2.0 * pad_x).max(4.0),
-                h: (lh as f32 - 2.0 * pad_y).max(4.0),
+                x: p.pad_x,
+                y: p.pad_y,
+                w: (lw as f32 - 2.0 * p.pad_x).max(4.0),
+                h: (lh as f32 - 2.0 * p.pad_y).max(4.0),
             };
             let r = te.draw_fitted_checked(
                 &mut layer,
                 t,
                 layer_rect,
-                family,
-                weight,
-                color,
-                max_size,
+                p.family,
+                p.weight,
+                p.color,
+                p.max_size,
                 8.0,
-                line_factor,
-                max_lines,
-                shadow,
-                outline,
+                p.line_factor,
+                p.max_lines,
+                p.shadow,
+                p.outline,
             );
-            let rotated = rotate_layer(&layer, rot);
+            let rotated = rotate_layer(&layer, p.rot);
             blend_layer(
                 &mut img,
                 &rotated,
-                rect.x.round() as i32,
-                rect.y.round() as i32,
+                p.rect.x.round() as i32,
+                p.rect.y.round() as i32,
             );
             r
         } else {
             te.draw_fitted_checked(
                 &mut img,
                 t,
-                inner,
-                family,
-                weight,
-                color,
-                max_size,
+                p.inner,
+                p.family,
+                p.weight,
+                p.color,
+                p.max_size,
                 8.0,
-                line_factor,
-                max_lines,
-                shadow,
-                outline,
+                p.line_factor,
+                p.max_lines,
+                p.shadow,
+                p.outline,
             )
         };
         min_font = min_font.min(px);
         if !fits {
-            overflow.push(bi);
+            overflow.push(p.bi);
         }
         drawn += 1;
     }
@@ -1191,6 +1812,55 @@ mod tests {
             q[0] > 180,
             "border-touching glyph must be erased, got {q:?}"
         );
+    }
+
+    #[test]
+    fn light_tinted_bubble_keeps_gradient_outside_glyphs() {
+        // Blue artwork background, a large light bubble paper area with a subtle tint gradient,
+        // and dark lettering. The bubble outline is not present, so the paper and background can
+        // share a segmentation component (the exact case that used to cause rectangular fills).
+        let mut img = RgbaImage::from_pixel(220, 160, Rgba([80, 120, 160, 255]));
+        for y in 25..135 {
+            for x in 25..195 {
+                let tint = ((x as f32 - 25.0) / 170.0 * 26.0) as u8;
+                *img.get_pixel_mut(x, y) = Rgba([218 - tint, 236 - tint / 3, 244, 255]);
+            }
+        }
+        // bold lettering bars inside the text box
+        for y in 62..74 {
+            for x in 86..148 {
+                *img.get_pixel_mut(x, y) = Rgba([12, 12, 16, 255]);
+            }
+        }
+        for y in 82..94 {
+            for x in 94..140 {
+                *img.get_pixel_mut(x, y) = Rgba([12, 12, 16, 255]);
+            }
+        }
+        let orig = img.clone();
+        let r = Rect {
+            x: 78.0,
+            y: 58.0,
+            w: 78.0,
+            h: 40.0,
+        };
+        let bg = paper_background(&orig, r);
+        assert!(luma(bg) > 180.0, "paper should be light: {bg:?}");
+        clean_bubble_lettering(&mut img, &orig, r, Some(bg));
+        // lettering interior is replaced by paper-like colour
+        let p = img.get_pixel(110, 68);
+        assert!(p[0] > 160 && p[1] > 160, "lettering must be erased: {p:?}");
+        // distant paper pixels (tinted gradient) and blue outside artwork stay untouched
+        let corner = img.get_pixel(45, 40);
+        let oc = orig.get_pixel(45, 40);
+        assert_eq!((corner[0], corner[1], corner[2]), (oc[0], oc[1], oc[2]));
+        let outside = img.get_pixel(10, 10);
+        assert_eq!((outside[0], outside[1], outside[2]), (80, 120, 160));
+        // no wide rectangular patch: a paper pixel near the text box edge but outside glyphs
+        // must keep its original tint
+        let edge = img.get_pixel(80, 60);
+        let oe = orig.get_pixel(80, 60);
+        assert_eq!((edge[0], edge[1], edge[2]), (oe[0], oe[1], oe[2]));
     }
 
     #[test]

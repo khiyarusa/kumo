@@ -68,3 +68,7 @@ KUMO_HOME=data/kumo-home ./bin/kumo translate mytrans/ch130/kumo/chapter-130 -o 
 ## Decision
 
 KUMO v0.5.2 is **better than the legacy KURU pipeline on both text and rendering reliability**, so chapter 130 and all following chapters are produced by `kumo_runner.py` (KUMO Linux binary + the same Telegram database channel / D1 / index / GitHub archive publisher). The legacy fast_runner service is stopped.
+
+## v0.6.0 re-render note
+
+After the ch. 130–133 production run, user review spotted rectangular cleanup patches / background bleed on a few bubble styles (tinted white bubbles, glowing dark bubbles, outlined white-on-gradient captions, overlapping boxes). The cleaner was rebuilt in **v0.6.0** (two-phase rendering + glyph-shaped paper-aware masking + pyramid harmonic inpainting + balanced PDF splitting) and chapters 130–133 were re-rendered from their cached translations and republished with the same channel/D1/archive pipeline. Translation scores above are unchanged; rendering now preserves bubble gradients and outlines without ghost text or rectangular patches.

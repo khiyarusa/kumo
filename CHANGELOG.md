@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.6.0 — 2026-12-18
+
+**Precision lettering removal — like erasing glyphs by hand, not dropping rectangles**
+- **Two-phase rendering** in `render.rs`: every bubble's original lettering is erased first (against the untouched page) and all Persian text/plates are drawn in a second pass. Adjacent/overlapping bubbles can no longer wipe each other's translated text or blend backgrounds together.
+- **New high-precision cleaner** (`clean_bubble_lettering`):
+  - Robust paper colour = per-channel median over the padded text box (no longer fooled by large bright/white lettering filling a tight OCR box, so dark bubbles get light text instead of black-on-dark).
+  - Adaptive strict glyph segmentation restricted to the text box, enclosed-island filtering and thin-line rejection; bubble outlines, artwork and neighbouring bubbles are protected.
+  - Two cleaning regimes: dark/glowing bubbles & system panels estimate clean paper from surrounding paper-coloured pixels and erase contiguous glyph + glow zones; light tinted bubbles estimate local paper from a ring around the glyph cores and grow only through pixels that truly deviate (including white fill inside outlined lettering), stopping at tinted paper.
+  - **Multi-scale pyramid harmonic inpainting** fills only the erased pixels using only that bubble's own paper colours (no rectangular flat fills, no colour bleed from outside the bubble, no ghost lettering).
+  - Opaque glass plates for narration/SFX boxes fully hide original art lettering.
+- **Balanced PDF sheet splitting**: pages taller than the 12,000 pt sheet limit split into equal-height sheets (e.g. two ~6.2k pt sheets) instead of `12000 + tiny strip` leftover pages.
+- New regression tests: light tinted bubble gradient is preserved outside the glyphs, tight/thick/border-touching lettering is erased.
+- Verified on Solo Leveling ch. 130–134: bubbles, glowing dark bubbles, tinted white bubbles, gradient system panels and chain bubbles render cleanly with no ghost text and no rectangular patches.
+
 ## v0.5.2 — 2026-12-18
 
 **Render engine: clean tight/glowing lettering + readable system panels**

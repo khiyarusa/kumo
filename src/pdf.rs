@@ -121,10 +121,14 @@ pub fn write_pdf_refs_bookmarks(
         let s = (0.75f32).min(max_width.clamp(200.0, 4000.0) / p.width as f32);
         let pw = p.width as f32 * s;
         let ph = p.height as f32 * s;
+        // Pages taller than the PDF sheet limit are split into equal-height sheets so no
+        // tiny leftover strip page is ever produced.
+        let sheets = ((ph / MAX_H).ceil() as usize).max(1);
+        let base_h = ph / sheets as f32;
         let mut off = 0.0f32;
         let mut first_sheet: Option<usize> = None;
-        loop {
-            let sh = MAX_H.min(ph - off);
+        for k in 0..sheets {
+            let sh = if k + 1 == sheets { ph - off } else { base_h };
             let page_no = next_obj;
             next_obj += 1;
             if first_sheet.is_none() {
@@ -144,9 +148,6 @@ pub fn write_pdf_refs_bookmarks(
             emit(&mut f, &mut offset, page_no, &format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {sh:.2}] /Resources << /XObject << /Im0 {img_no} 0 R >> >> /Contents {cont_no} 0 R >>"), None, &mut offsets)?;
             kids.push(page_no);
             off += sh;
-            if off >= ph - 0.5 {
-                break;
-            }
         }
         page_first_sheet.push(first_sheet.unwrap_or(0));
     }
@@ -423,6 +424,24 @@ mod tests {
             nt.contains("/MediaBox [0 0 320.00"),
             "max width must be honoured: {nt}"
         );
+        // a very tall page splits into balanced sheets (no tiny leftover strip page)
+        let tall = dir.join("tall.pdf");
+        write_pdf_refs(
+            &tall,
+            &[&JpegPage {
+                width: 520,
+                height: 30000,
+                jpeg: jp.jpeg.clone(),
+            }],
+            "tall",
+            540.0,
+        )
+        .unwrap();
+        let tt = String::from_utf8_lossy(&std::fs::read(&tall).unwrap()).to_string();
+        assert_eq!(tt.matches("/MediaBox").count(), 2);
+        assert!(tt.contains("/Count 2"));
+        assert!(tt.contains(" 11250.00]"));
+        assert!(!tt.contains(" 12000.00]"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
