@@ -130,4 +130,5 @@ Agents can do the same via MCP (`kumo_annotate` → `kumo_glossary_extract` → 
 
 - Real-A/B benchmarking method and results against the legacy KURU pipeline on the latest translated chapter (Solo Leveling ch135): see [QUALITY_EVAL_CH135.md](QUALITY_EVAL_CH135.md).
 - Every run reports `qa_remaining`, per-stage seconds and translation memory hits; use them as regression signals.
+- **Chapter 130 production evaluation (KUMO v0.5.2 vs legacy KURU pipeline)**: blind A/B judge on 65 differing lines → KUMO **42**, legacy **16**, tie 7; after an 18-line editor pass in KUMO's dashboard editor, 51 differing lines → KUMO **37**, legacy **6**, tie 8. Rendering: 27 s locally vs 193 s legacy browser render, with ghost-free bubbles and a readable system panel. Full report: [QUALITY_EVAL_CH130.md](QUALITY_EVAL_CH130.md).
 - Automated tests cover QA heuristics (untranslated, glossary, numbers, duplicates), annotation sanitizing, PDF bookmarks, learning from caches, Persian orthography, JSON robustness and parsing (see `src/qa.rs`, `src/learn.rs`, `src/model.rs`, `src/pdf.rs`, `src/translate.rs`, `src/glossary.rs`).
