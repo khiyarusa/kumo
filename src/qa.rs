@@ -456,11 +456,12 @@ pub fn check_path(cfg: &Config, path: &Path, glossary_file: Option<&Path>) -> Re
         report.pages += 1;
         report.bubbles += bubbles.len();
         let issues = check_bubbles(&bubbles, &cfg);
+        // normalise separators so JSON reports are identical on Linux and Windows
         let file_label = f
             .strip_prefix(path)
             .unwrap_or(&f)
             .to_string_lossy()
-            .to_string();
+            .replace('\\', "/");
         for is in issues {
             *report.by_kind.entry(is.kind.clone()).or_insert(0) += 1;
             let b = bubbles.get(is.index);
