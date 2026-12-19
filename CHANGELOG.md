@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.0 — 2026-12-19
+
+- **Leak-proof light-bubble cleaner (no ghost shadows / no background bleed)**:
+  - Light bubbles now build a bubble-interior mask by flood-filling paper-coloured pixels from the text box and filling enclosed holes (glyphs, drop shadows, speed streaks, coloured glow). The bubble outline and outside artwork are reachable from the crop border and therefore never cleaned.
+  - Cleaning region is expanded by an adaptive halo around the OCR text box (bubble-interior only) and every interior pixel that deviates from the locally estimated clean paper is erased and harmonically inpainted. This removes wide comic shadows/streaks that extend well beyond the tight OCR box, fixing residual ghost lettering (e.g. ch. 136 opening bubble) while keeping gradients and outlines intact.
+  - Non-paper pixels can no longer leak into the fill through outline gaps: tight paper tolerance + interior flood fill, verified on real bubbles (ch. 130–139) with synthetic regression tests for wide shadows, tinted gradients and preserved outlines.
+- **Translation pipeline / OCR completeness hardening** (production scripts): dense overlapping KURU OCR bands, boundary-truncation recovery pass, majority-vote de-duplication, SFX/hallucination filters and credit/meta filtering.
+
+
 ## v0.6.2 — 2026-12-19
 
 - **Light-bubble shadow / coloured glow cleanup**: for light paper bubbles the cleaner now estimates local paper from paper pixels outside a zone around the glyph cores and erases every allowed pixel in that zone whose colour deviates from the local paper estimate. Drop shadows, coloured/white glows and outlined white fills are completely removed (e.g. black text with grey shadow, red text with purple glow, purple aura in white bubbles), while tinted gradients remain untouched and bubble outlines / artwork are protected. Verified on ch. 130–134 bubble crops.

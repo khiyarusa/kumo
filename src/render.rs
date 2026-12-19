@@ -548,7 +548,19 @@ pub fn clean_bubble_lettering(
     if rx1 - rx0 < 4 || ry1 - ry0 < 4 {
         return;
     }
-    let pad = 20i32;
+    let bg = bg_hint.unwrap_or_else(|| paper_background(orig, r));
+    let dark_paper = luma(bg) <= 110.0;
+    // Halo/glow/streak effects around lettering often extend well beyond the tight OCR
+    // text box (e.g. comic "CHARGE!" speed streaks). Clean a generous paper-only ring
+    // around the box so shadows/glow cannot survive as ghosts; the allowed-paper mask
+    // still protects the bubble outline and everything outside the bubble.
+    let halo: i32 = if dark_paper {
+        ((r.h * 0.30).max(r.w * 0.06)).clamp(12.0, 48.0) as i32
+    } else {
+        (((r.h * 0.55).max(r.w * 0.16)).max(24.0)).clamp(12.0, 110.0) as i32
+    };
+    let ring_pad = 24i32;
+    let pad = halo + ring_pad;
     let cx0 = (rx0 - pad).max(0);
     let cy0 = (ry0 - pad).max(0);
     let cx1 = (rx1 + pad).min(iw);
@@ -569,7 +581,6 @@ pub fn clean_bubble_lettering(
         }
     }
     let blurred = image::imageops::blur(&crop, 3.6);
-    let bg = bg_hint.unwrap_or_else(|| paper_background(orig, r));
     let rx0c = (rx0 - cx0) as usize;
     let ry0c = (ry0 - cy0) as usize;
     let rx1c = ((rx1 - cx0) as usize).min(cw);
@@ -606,16 +617,15 @@ pub fn clean_bubble_lettering(
     // glyph blobs cover a meaningful part of the text box. The strict pass keeps glowing
     // outlines and gradient panels separate; lower-contrast lettering falls back cleanly.
     let passes: [(i32, i32); 5] = [(200, 200), (160, 160), (130, 130), (100, 100), (75, 75)];
-    let dark_paper = luma(bg) <= 110.0;
     let grow_radius = if dark_paper {
-        ((r.w.min(r.h) * 0.28).clamp(12.0, 32.0)) as u16
+        halo.max(12) as u16
     } else {
-        ((r.w.min(r.h) * 0.14).clamp(6.0, 14.0)) as u16
+        halo as u16
     };
     let margin = if dark_paper {
         grow_radius as usize
     } else {
-        8usize
+        halo as usize
     };
     let ix0 = rx0c.saturating_sub(margin);
     let iy0 = ry0c.saturating_sub(margin);
@@ -770,6 +780,7 @@ pub fn clean_bubble_lettering(
         let bl = bg_labels[i] as usize;
         bl > 0 && allowed_bg.get(bl).copied().unwrap_or(false)
     };
+    let mut allowed_mask: Vec<bool> = (0..n).map(&is_allowed).collect();
     // True paper tone for dark/glowing bubbles: the mean of the darkest 12% of this
     // bubble's paper pixels. A plain median can be skewed bright by a large glow around the
     // lettering (turning clean black paper brown), which used to create visible fill patches.
@@ -879,36 +890,122 @@ pub fn clean_bubble_lettering(
             }
         }
     } else {
-        // Light paper bubbles: estimate the clean local paper from allowed paper pixels
-        // outside a zone around the glyph cores, then erase every allowed pixel in the zone
-        // that deviates from that estimate (lettering, drop shadows, coloured glow, white fill
-        // inside outlined captions). Tinted paper matches the local estimate and stays intact;
-        // the bubble outline / outside art are not in the allowed paper set, so they are safe.
+        // Light paper bubbles: build a leak-proof bubble-interior mask by flood-filling
+        // paper-coloured pixels from the text box and filling enclosed holes (glyphs, shadows,
+        // glow). Anything outside the bubble outline (background art, the outline itself) is
+        // reachable from the crop border and therefore never cleaned. Inside the expanded
+        // cleanup region (text box + halo) every interior pixel that deviates from the locally
+        // estimated clean paper is erased, including soft drop shadows and speed streaks.
+        const LIGHT_PAPER_TOL: i32 = 58;
+        let mut paper_like = vec![false; n];
+        for i in 0..n {
+            paper_like[i] = rgb_dist(rgb[i], bg) <= LIGHT_PAPER_TOL;
+        }
+        let (pl_labels, pl_infos) = label_blobs(&paper_like, cw, ch, false);
+        let mut selected = vec![false; pl_infos.len()];
+        for y in ry0c..ry1c {
+            for x in rx0c..rx1c {
+                let l = pl_labels[y * cw + x] as usize;
+                if l > 0 {
+                    selected[l] = true;
+                }
+            }
+        }
+        if !selected.iter().any(|&v| v) {
+            for y in iy0..iy1 {
+                for x in ix0..ix1 {
+                    let l = pl_labels[y * cw + x] as usize;
+                    if l > 0 {
+                        selected[l] = true;
+                    }
+                }
+            }
+        }
+        let mut seed = vec![false; n];
+        for i in 0..n {
+            let l = pl_labels[i] as usize;
+            if l > 0 && selected[l] {
+                seed[i] = true;
+            }
+        }
+        let mut reachable = vec![false; n];
+        let mut q: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+        for x in 0..cw {
+            for &y in &[0usize, ch - 1] {
+                let i = y * cw + x;
+                if !seed[i] && !reachable[i] {
+                    reachable[i] = true;
+                    q.push_back(i);
+                }
+            }
+        }
+        for y in 0..ch {
+            for &x in &[0usize, cw - 1] {
+                let i = y * cw + x;
+                if !seed[i] && !reachable[i] {
+                    reachable[i] = true;
+                    q.push_back(i);
+                }
+            }
+        }
+        while let Some(i) = q.pop_front() {
+            let x = (i % cw) as i32;
+            let y = (i / cw) as i32;
+            for &(dx, dy) in &[(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx < 0 || ny < 0 || nx >= cw as i32 || ny >= ch as i32 {
+                    continue;
+                }
+                let j = ny as usize * cw + nx as usize;
+                if !seed[j] && !reachable[j] {
+                    reachable[j] = true;
+                    q.push_back(j);
+                }
+            }
+        }
+        let mut interior = vec![false; n];
+        let mut interior_in_rect = 0usize;
+        for y in ry0c..ry1c {
+            for x in rx0c..rx1c {
+                if !reachable[y * cw + x] {
+                    interior_in_rect += 1;
+                }
+            }
+        }
+        if interior_in_rect * 100 >= rect_area * 25 {
+            for i in 0..n {
+                interior[i] = !reachable[i];
+            }
+            allowed_mask = interior.clone();
+        } else {
+            interior = allowed_mask.clone();
+        }
         let mut zone = vec![false; n];
         for i in 0..n {
-            if is_allowed(i) && in_region[i] && dist[i] <= grow_radius {
+            if interior[i] && in_region[i] {
                 zone[i] = true;
             }
         }
         let mut valid_est = vec![false; n];
         let mut est_count = 0usize;
         for i in 0..n {
-            if is_allowed(i) && in_region[i] && !core[i] && !zone[i] {
+            if interior[i] && !zone[i] {
                 valid_est[i] = true;
                 est_count += 1;
             }
         }
+        let mut est = rgb.clone();
         if est_count < 8 {
-            valid_est.fill(false);
             for i in 0..n {
-                if is_allowed(i) && in_region[i] && !core[i] {
-                    valid_est[i] = true;
+                if zone[i] {
+                    est[i] = bg;
                 }
             }
+        } else {
+            pyramid_fill(&mut est, &valid_est, &zone, cw, ch, bg);
         }
-        let mut est = rgb.clone();
-        pyramid_fill(&mut est, &valid_est, &zone, cw, ch, bg);
-        const LIGHT_RESIDUAL_T: i32 = 10;
+        const LIGHT_RESIDUAL_T: i32 = 11;
         for i in 0..n {
             if zone[i] && !target[i] && rgb_dist(rgb[i], est[i]) > LIGHT_RESIDUAL_T {
                 target[i] = true;
@@ -921,7 +1018,7 @@ pub fn clean_bubble_lettering(
         for y in 0..ch {
             for x in 0..cw {
                 let i = y * cw + x;
-                if prev[i] || !is_allowed(i) || !in_region[i] {
+                if prev[i] || !allowed_mask[i] || !in_region[i] {
                     continue;
                 }
                 let mut near = false;
@@ -946,7 +1043,7 @@ pub fn clean_bubble_lettering(
     let mut valid = vec![false; n];
     let mut vcount = 0usize;
     for i in 0..n {
-        if is_allowed(i) && in_region[i] && !target[i] {
+        if allowed_mask[i] && in_region[i] && !target[i] {
             valid[i] = true;
             vcount += 1;
         }
@@ -1882,6 +1979,82 @@ mod tests {
         let edge = img.get_pixel(80, 60);
         let oe = orig.get_pixel(80, 60);
         assert_eq!((edge[0], edge[1], edge[2]), (oe[0], oe[1], oe[2]));
+    }
+
+    #[test]
+    fn light_bubble_cleans_wide_shadow_outside_text_box() {
+        // white bubble with dark outline on a dark page, bold purple lettering + wide grey
+        // speed-streak shadows extending far above/below the tight OCR text box.
+        let mut img = RgbaImage::from_pixel(320, 200, Rgba([28, 24, 34, 255]));
+        for y in 24..176 {
+            for x in 24..296 {
+                *img.get_pixel_mut(x, y) = Rgba([250, 250, 250, 255]);
+            }
+        }
+        // bubble outline (must survive)
+        for x in 24..296 {
+            for &y in &[24u32, 25, 174, 175] {
+                *img.get_pixel_mut(x, y) = Rgba([18, 18, 22, 255]);
+            }
+        }
+        for y in 24..176 {
+            for &x in &[24u32, 25, 294, 295] {
+                *img.get_pixel_mut(x, y) = Rgba([18, 18, 22, 255]);
+            }
+        }
+        // wide soft grey shadows (far outside the text box)
+        for y in 52..76 {
+            for x in 108..212 {
+                if img.get_pixel(x, y)[0] > 200 {
+                    *img.get_pixel_mut(x, y) = Rgba([214, 214, 216, 255]);
+                }
+            }
+        }
+        for y in 104..130 {
+            for x in 108..212 {
+                if img.get_pixel(x, y)[0] > 200 {
+                    *img.get_pixel_mut(x, y) = Rgba([210, 208, 212, 255]);
+                }
+            }
+        }
+        // purple lettering (several glyph blocks) inside the tight box
+        for y in 76..104 {
+            for x in 100..220 {
+                if (100..124).contains(&x) || (136..162).contains(&x) || (176..218).contains(&x) {
+                    *img.get_pixel_mut(x, y) = Rgba([92, 24, 156, 255]);
+                }
+            }
+        }
+        let orig = img.clone();
+        let r = Rect {
+            x: 96.0,
+            y: 72.0,
+            w: 128.0,
+            h: 36.0,
+        };
+        let bg = paper_background(&orig, r);
+        assert!(luma(bg) > 200.0, "paper should be light: {bg:?}");
+        clean_bubble_lettering(&mut img, &orig, r, Some(bg));
+        let top = img.get_pixel(140, 58);
+        let bot = img.get_pixel(140, 122);
+        assert!(
+            top[0] > 235 && top[1] > 235 && top[2] > 235,
+            "top shadow must be erased, got {top:?}"
+        );
+        assert!(
+            bot[0] > 235 && bot[1] > 235 && bot[2] > 235,
+            "bottom shadow must be erased, got {bot:?}"
+        );
+        let core = img.get_pixel(190, 90);
+        assert!(
+            core[0] > 235 && core[1] > 235,
+            "lettering core must be erased, got {core:?}"
+        );
+        // outline and outside page art untouched
+        assert_eq!(img.get_pixel(24, 100)[0], 18);
+        assert_eq!(img.get_pixel(295, 100)[0], 18);
+        assert_eq!(img.get_pixel(10, 10)[0], 28);
+        assert_eq!(img.get_pixel(10, 10)[2], 34);
     }
 
     #[test]
