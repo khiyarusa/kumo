@@ -161,8 +161,14 @@ pub fn classify_bubble(b: &Bubble) -> Style {
     }
     let letters = raw.chars().filter(|c| c.is_alphabetic()).count().max(1);
     let upper = raw.chars().filter(|c| c.is_uppercase()).count();
+    let chars_len = raw.chars().count();
+    let bangs = raw.matches('!').count();
+    // Shouts are short, punchy lines. Long all-caps narration/caption boxes often contain
+    // a quoted exclamation ("I SAW THE LIGHT!") but are not shouts; styling them as huge
+    // display lettering with a 4-line cap shrank them into unreadable tiny red text.
     if raw.contains('!')
-        && ((upper * 100 / letters) >= 65 && letters >= 3 || raw.matches('!').count() >= 2)
+        && chars_len <= 90
+        && (((upper * 100 / letters) >= 65 && letters >= 3) || bangs >= 2)
     {
         return Style::Shout;
     }
@@ -253,5 +259,29 @@ mod tests {
             classify_bubble(&mk("To Be Continued...", "speech")),
             Style::Ending
         );
+    }
+
+    #[test]
+    fn long_all_caps_caption_with_quoted_bang_is_not_a_shout() {
+        let long = Bubble {
+            id: None,
+            text: "THOSE RARE OCCURRENCES WHERE PEOPLE, AFTER WAKING FROM NEAR-DEATH EXPERIENCES, WOULD EXCLAIM, \"I SAW THE LIGHT!\" WITH COLD SWEAT ROLLING DOWN THE SIDES OF THEIR FACES.".into(),
+            kind: "speech".into(),
+            bbox: [0.0, 0.0, 100.0, 100.0],
+            translated: None,
+            skip: false,
+            rotation: 0.0,
+        };
+        assert_eq!(classify_bubble(&long), Style::Normal);
+        let short = Bubble {
+            text: "CHARGE!".into(),
+            ..long.clone()
+        };
+        assert_eq!(classify_bubble(&short), Style::Shout);
+        let double = Bubble {
+            text: "I SAID NO!!".into(),
+            ..long.clone()
+        };
+        assert_eq!(classify_bubble(&double), Style::Shout);
     }
 }

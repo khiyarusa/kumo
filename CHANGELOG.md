@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.2 — 2026-12-19
+
+- **Smarter shout classification**: long all-caps narration/caption boxes that merely quote an exclamation (e.g. `…WOULD EXCLAIM, "I SAW THE LIGHT!"…`) are no longer styled as short shout display lettering (which shrank long captions into tiny red text). Shouts remain short punchy lines; shout/profane bubbles allow up to 6 lines instead of 4.
+- **Multi-series production pipeline**: added generalized `pipeline/` (comic/manga/manhwa + novel adapters, per-series config, stitched slice OCR with overlapping-band voting, publisher/D1/archive support, bounded app-01 offload worker) and the TBATE series assets.
+
+
 ## v0.7.1 — 2026-12-19
 
 - Light-bubble adaptive halo cap raised from 110px to 240px so very large stylized lettering effects/shadows (e.g. diagonal scream bubbles) are fully erased before Persian text is drawn. Production extractor additionally skips tall near-square stylised SFX art that cannot be safely cleaned without touching the bubble outline/art.

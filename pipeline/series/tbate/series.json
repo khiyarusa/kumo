@@ -1,0 +1,34 @@
+{
+  "id": "tbate",
+  "kind": "comic",
+  "type": "Manhwa",
+  "title_en": "The Beginning After The End",
+  "title_fa": "آغاز پس از پایان",
+  "aliases": [
+    "The Beginning After The End",
+    "TBATE",
+    "آغاز پس از پایان",
+    "شروع پس از پایان"
+  ],
+  "status": "Hiatus",
+  "total_chapters": 275,
+  "hashtag": "#TBATE",
+  "caption_template": "#TBATE #Chapter_{label}\nThe Beginning After The End — Chapter {label}",
+  "folder": "The Beginning After The End",
+  "source": "thunderscans",
+  "source_id": "the-beginning-after-the-end",
+  "glossary": "glossary.toml",
+  "bible": "story-bible.md",
+  "series_name": "The Beginning After The End",
+  "translator": "KUMO Studio (v0.7.1 ultra)",
+  "extraction": {
+    "mode": "auto",
+    "max_page_height": 10500,
+    "ocr_concurrency": 4,
+    "download_concurrency": 6
+  },
+  "translation": {
+    "quality": "ultra",
+    "workers": 10
+  }
+}

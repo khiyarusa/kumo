@@ -1,0 +1,35 @@
+{
+  "id": "solo-leveling",
+  "kind": "comic",
+  "type": "Manhwa",
+  "title_en": "Solo Leveling",
+  "title_fa": "سولو لولینگ",
+  "aliases": [
+    "Solo Leveling",
+    "Na Honjaman Level-Up",
+    "سولو لولینگ",
+    "تک‌رو",
+    "من تنها سطح‌ام را بالا می‌برم"
+  ],
+  "status": "Completed",
+  "total_chapters": 201,
+  "hashtag": "#Solo_Leveling",
+  "caption_template": "#Solo_Leveling #Chapter_{label}\nSolo Leveling — Chapter {label}",
+  "folder": "Solo Leveling",
+  "source": "asura",
+  "source_id": "solo-leveling",
+  "glossary": "glossary.toml",
+  "bible": "story-bible.md",
+  "series_name": "Solo Leveling",
+  "translator": "KUMO Studio (v0.7.1 ultra)",
+  "extraction": {
+    "mode": "auto",
+    "max_page_height": 12000,
+    "ocr_concurrency": 4,
+    "download_concurrency": 6
+  },
+  "translation": {
+    "quality": "ultra",
+    "workers": 14
+  }
+}

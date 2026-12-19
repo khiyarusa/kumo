@@ -23,6 +23,11 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test
+      - name: Pipeline core tests (Python)
+        if: runner.os == 'Linux'
+        run: |
+          python3 -c "import requests" 2>/dev/null || python3 -m pip install --quiet --user --break-system-packages requests
+          python3 -m unittest discover -s pipeline/tests -v
       - name: Offline demo
         run: cargo run -- demo --output demo-out
       - name: Upload demo artifact

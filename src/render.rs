@@ -1367,7 +1367,7 @@ pub fn render_page(
                     } else {
                         [255u8, 138, 128, 255]
                     },
-                    4,
+                    6,
                     false,
                 ),
                 Style::Profane => (
@@ -1379,7 +1379,7 @@ pub fn render_page(
                     } else {
                         [255u8, 138, 128, 255]
                     },
-                    4,
+                    6,
                     false,
                 ),
                 Style::Thought => (
