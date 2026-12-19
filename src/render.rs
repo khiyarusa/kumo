@@ -557,7 +557,7 @@ pub fn clean_bubble_lettering(
     let halo: i32 = if dark_paper {
         ((r.h * 0.30).max(r.w * 0.06)).clamp(12.0, 48.0) as i32
     } else {
-        (((r.h * 0.55).max(r.w * 0.16)).max(24.0)).clamp(12.0, 110.0) as i32
+        (((r.h * 0.55).max(r.w * 0.16)).max(24.0)).clamp(12.0, 240.0) as i32
     };
     let ring_pad = 24i32;
     let pad = halo + ring_pad;

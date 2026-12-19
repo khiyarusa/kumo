@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.7.1 — 2026-12-19
+
+- Light-bubble adaptive halo cap raised from 110px to 240px so very large stylized lettering effects/shadows (e.g. diagonal scream bubbles) are fully erased before Persian text is drawn. Production extractor additionally skips tall near-square stylised SFX art that cannot be safely cleaned without touching the bubble outline/art.
+
+
 ## v0.7.0 — 2026-12-19
 
 - **Leak-proof light-bubble cleaner (no ghost shadows / no background bleed)**:
