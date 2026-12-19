@@ -879,56 +879,39 @@ pub fn clean_bubble_lettering(
             }
         }
     } else {
-        // Light paper bubbles: keep the bubble's tinted gradient intact. Estimate the clean
-        // paper from allowed paper pixels outside a thin ring around the glyph cores (so white
-        // fill inside outlined lettering is not used as a background sample), then grow the
-        // mask from the cores through contiguous pixels that deviate strongly from the paper.
-        // Clean tinted paper has residual ~0 and stops the growth — no rectangular patches.
-        let mut ring = (grow_radius / 2).max(2);
+        // Light paper bubbles: estimate the clean local paper from allowed paper pixels
+        // outside a zone around the glyph cores, then erase every allowed pixel in the zone
+        // that deviates from that estimate (lettering, drop shadows, coloured glow, white fill
+        // inside outlined captions). Tinted paper matches the local estimate and stays intact;
+        // the bubble outline / outside art are not in the allowed paper set, so they are safe.
+        let mut zone = vec![false; n];
+        for i in 0..n {
+            if is_allowed(i) && in_region[i] && dist[i] <= grow_radius {
+                zone[i] = true;
+            }
+        }
         let mut valid_est = vec![false; n];
-        for _ in 0..3 {
+        let mut est_count = 0usize;
+        for i in 0..n {
+            if is_allowed(i) && in_region[i] && !core[i] && !zone[i] {
+                valid_est[i] = true;
+                est_count += 1;
+            }
+        }
+        if est_count < 8 {
             valid_est.fill(false);
-            let mut count = 0usize;
             for i in 0..n {
-                if is_allowed(i) && in_region[i] && !core[i] && dist[i] > ring {
+                if is_allowed(i) && in_region[i] && !core[i] {
                     valid_est[i] = true;
-                    count += 1;
                 }
             }
-            if count >= 8 || ring <= 2 {
-                break;
-            }
-            ring -= 2;
         }
-        let est_target: Vec<bool> = (0..n).map(|i| in_region[i] && !valid_est[i]).collect();
         let mut est = rgb.clone();
-        pyramid_fill(&mut est, &valid_est, &est_target, cw, ch, bg);
-        const LIGHT_RESIDUAL_T: i32 = 26;
-        let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
-        for (i, &c) in core.iter().enumerate() {
-            if c {
-                queue.push_back(i);
-            }
-        }
-        while let Some(i) = queue.pop_front() {
-            let x = (i % cw) as i32;
-            let y = (i / cw) as i32;
-            for &(dx, dy) in &neigh8 {
-                let nx = x + dx;
-                let ny = y + dy;
-                if nx < 0 || ny < 0 || nx >= cw as i32 || ny >= ch as i32 {
-                    continue;
-                }
-                let j = ny as usize * cw + nx as usize;
-                if in_region[j]
-                    && !target[j]
-                    && dist[j] <= grow_radius
-                    && (is_allowed(j) || core[j])
-                    && rgb_dist(rgb[j], est[j]) > LIGHT_RESIDUAL_T
-                {
-                    target[j] = true;
-                    queue.push_back(j);
-                }
+        pyramid_fill(&mut est, &valid_est, &zone, cw, ch, bg);
+        const LIGHT_RESIDUAL_T: i32 = 10;
+        for i in 0..n {
+            if zone[i] && !target[i] && rgb_dist(rgb[i], est[i]) > LIGHT_RESIDUAL_T {
+                target[i] = true;
             }
         }
     }

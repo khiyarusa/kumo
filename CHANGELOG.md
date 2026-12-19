@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.2 — 2026-12-19
+
+- **Light-bubble shadow / coloured glow cleanup**: for light paper bubbles the cleaner now estimates local paper from paper pixels outside a zone around the glyph cores and erases every allowed pixel in that zone whose colour deviates from the local paper estimate. Drop shadows, coloured/white glows and outlined white fills are completely removed (e.g. black text with grey shadow, red text with purple glow, purple aura in white bubbles), while tinted gradients remain untouched and bubble outlines / artwork are protected. Verified on ch. 130–134 bubble crops.
+
 ## v0.6.1 — 2026-12-18
 
 - **Cleaner hardening after real-chapter visual QA**:
