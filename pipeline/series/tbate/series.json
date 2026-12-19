@@ -20,7 +20,7 @@
   "glossary": "glossary.toml",
   "bible": "story-bible.md",
   "series_name": "The Beginning After The End",
-  "translator": "KUMO Studio (v0.7.1 ultra)",
+  "translator": "KUMO Studio (v0.7.2 ultra)",
   "extraction": {
     "mode": "auto",
     "max_page_height": 10500,
