@@ -2349,14 +2349,13 @@ mod tests {
         // condensed layout may use a larger font, and no drawn pixel leaves the rect bounds
         let mut outside = 0;
         for (x, y, p) in img2.enumerate_pixels() {
-            if p[3] > 8 {
-                if (x as f32) < rect.x - 1.0
+            if p[3] > 8
+                && ((x as f32) < rect.x - 1.0
                     || (x as f32) > rect.x + rect.w + 1.0
                     || (y as f32) < rect.y - 1.0
-                    || (y as f32) > rect.y + rect.h + 1.0
-                {
-                    outside += 1;
-                }
+                    || (y as f32) > rect.y + rect.h + 1.0)
+            {
+                outside += 1;
             }
         }
         assert_eq!(outside, 0, "scaled text must stay inside its rectangle");
