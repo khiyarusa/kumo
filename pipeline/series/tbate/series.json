@@ -30,5 +30,10 @@
   "translation": {
     "quality": "ultra",
     "workers": 10
+  },
+  "render": {
+    "style_preset": "manhwa",
+    "auto_condense": true,
+    "max_lines_normal": 8
   }
 }

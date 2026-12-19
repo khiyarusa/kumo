@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (Kuru, Paths, key_from_chapter, key_sort_tuple, load_env, load_series,
-                    log, now_iso, read_json, series_chapter_list, tail_lines, write_json_atomic)
+                    log, now_iso, patch_toml_section, read_json, series_chapter_list, tail_lines, write_json_atomic)
 
 # --------------------------------------------------------------------------- globals (set in main)
 SERIES = None
@@ -96,6 +96,10 @@ def ensure_master_home(reset: bool = False):
         txt = cfg.read_text()
         if 'target_language' not in txt:
             cfg.write_text(txt.rstrip() + '\n\n[general]\ntarget_language = "fa"\n')
+        # per-series typography / story-tone preset (from series.json `render` block)
+        render_opts = SERIES.data.get('render') or {}
+        if isinstance(render_opts, dict) and render_opts:
+            patch_toml_section(cfg, 'render', render_opts)
 
 
 def ensure_worker_home(home: Path, reset: bool = False):

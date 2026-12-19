@@ -400,3 +400,45 @@ def series_chapter_list(series: Series, env: dict | None = None, base: Path | No
     kuru = Kuru(env or load_env(series.base))
     raw = kuru.chapters(series.source, series.source_id)
     return chapter_list_ordered(raw)
+
+
+def patch_toml_section(path: Path, section: str, values: dict) -> None:
+    """Simple, dependency-free TOML key patcher for scalar values in a single section."""
+    if not values:
+        return
+    lines = path.read_text().splitlines() if path.exists() else []
+    hdr = f'[{section}]'
+    start = None
+    for i, ln in enumerate(lines):
+        if ln.strip() == hdr:
+            start = i
+            break
+
+    def fmt(v):
+        if isinstance(v, bool):
+            return 'true' if v else 'false'
+        if isinstance(v, (int, float)):
+            return str(v)
+        return json.dumps(str(v), ensure_ascii=False)
+
+    if start is None:
+        lines += ['', hdr]
+        start = len(lines) - 1
+    # end of section = next [header] or EOF
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if lines[j].strip().startswith('['):
+            end = j
+            break
+    pending = dict(values)
+    for j in range(start + 1, end):
+        m = re.match(r'^\s*([A-Za-z0-9_-]+)\s*=', lines[j])
+        if m and m.group(1) in pending:
+            k = m.group(1)
+            lines[j] = f'{k} = {fmt(pending.pop(k))}'
+    if pending:
+        ins = end
+        for k, v in pending.items():
+            lines.insert(ins, f'{k} = {fmt(v)}')
+            ins += 1
+    path.write_text('\n'.join(lines) + '\n')

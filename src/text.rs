@@ -27,6 +27,36 @@ pub struct TextEngine {
     pub cache: SwashCache,
 }
 
+fn blend_layer_rgba(dst: &mut RgbaImage, layer: &RgbaImage, ox: i32, oy: i32) {
+    let (dw, dh) = (dst.width() as i32, dst.height() as i32);
+    for (sx, sy, px) in layer.enumerate_pixels() {
+        let a = px[3] as f32 / 255.0;
+        if a <= 0.001 {
+            continue;
+        }
+        let x = ox + sx as i32;
+        let y = oy + sy as i32;
+        if x < 0 || y < 0 || x >= dw || y >= dh {
+            continue;
+        }
+        let p = dst.get_pixel_mut(x as u32, y as u32);
+        let da = p[3] as f32 / 255.0;
+        let out_a = a + da * (1.0 - a);
+        if out_a <= 0.001 {
+            continue;
+        }
+        let r = (px[0] as f32 * a + p[0] as f32 * da * (1.0 - a)) / out_a;
+        let g = (px[1] as f32 * a + p[1] as f32 * da * (1.0 - a)) / out_a;
+        let b = (px[2] as f32 * a + p[2] as f32 * da * (1.0 - a)) / out_a;
+        *p = image::Rgba([
+            r.round() as u8,
+            g.round() as u8,
+            b.round() as u8,
+            (out_a * 255.0).round() as u8,
+        ]);
+    }
+}
+
 pub struct FitResult {
     pub size: f32,
     pub width: f32,
@@ -201,6 +231,91 @@ impl TextEngine {
             }
         }
         self.draw_buffer(img, &buffer, ox, oy, rect.w, color);
+        (fit.size, fit.fits)
+    }
+
+    /// Like `draw_fitted_checked`, but allows slight horizontal condensing (hscale < 1.0)
+    /// to keep long text in narrow/irregular bubbles at a readable size. The text is laid out
+    /// in a wider virtual column and then scaled horizontally onto the target rectangle.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_fitted_scaled(
+        &mut self,
+        img: &mut RgbaImage,
+        text: &str,
+        rect: Rect,
+        family: &str,
+        weight: u16,
+        color: [u8; 4],
+        max_size: f32,
+        min_size: f32,
+        line_factor: f32,
+        max_lines: usize,
+        shadow: bool,
+        outline: Option<[u8; 4]>,
+        hscale: f32,
+    ) -> (f32, bool) {
+        if text.trim().is_empty() {
+            return (0.0, true);
+        }
+        let hs = hscale.clamp(0.78, 1.02);
+        if (hs - 1.0).abs() < 0.015 {
+            return self.draw_fitted_checked(
+                img,
+                text,
+                rect,
+                family,
+                weight,
+                color,
+                max_size,
+                min_size,
+                line_factor,
+                max_lines,
+                shadow,
+                outline,
+            );
+        }
+        let virtual_w = (rect.w / hs).max(8.0);
+        let fit = self.fit(
+            text,
+            virtual_w,
+            rect.h,
+            family,
+            weight,
+            max_size,
+            min_size,
+            line_factor,
+            max_lines,
+        );
+        let buffer = self.make_buffer(text, virtual_w, fit.size, family, weight, line_factor);
+        let (_tw, th) = Self::measure(&buffer);
+        let lw = virtual_w.ceil().max(8.0) as u32;
+        let lh = rect.h.ceil().max(8.0) as u32;
+        let mut layer = RgbaImage::from_pixel(lw, lh, image::Rgba([0, 0, 0, 0]));
+        let oy = (rect.h - th) / 2.0;
+        if shadow {
+            let sh = [0u8, 0, 0, (color[3] as f32 * 0.55) as u8];
+            self.draw_buffer(&mut layer, &buffer, 1.5, oy + 1.8, virtual_w, sh);
+        }
+        if let Some(oc) = outline {
+            let r = (fit.size * 0.055).clamp(1.2, 2.6);
+            for (dx, dy) in [
+                (-r, 0.0),
+                (r, 0.0),
+                (0.0, -r),
+                (0.0, r),
+                (-r * 0.72, -r * 0.72),
+                (r * 0.72, -r * 0.72),
+                (-r * 0.72, r * 0.72),
+                (r * 0.72, r * 0.72),
+            ] {
+                self.draw_buffer(&mut layer, &buffer, dx, oy + dy, virtual_w, oc);
+            }
+        }
+        self.draw_buffer(&mut layer, &buffer, 0.0, oy, virtual_w, color);
+        let target_w = rect.w.ceil().max(8.0) as u32;
+        let scaled =
+            image::imageops::resize(&layer, target_w, lh, image::imageops::FilterType::Triangle);
+        blend_layer_rgba(img, &scaled, rect.x.round() as i32, rect.y.round() as i32);
         (fit.size, fit.fits)
     }
 

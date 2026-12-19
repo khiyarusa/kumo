@@ -216,6 +216,17 @@ pub struct RenderConfig {
     pub max_width: u32,
     #[serde(default = "d_true")]
     pub end_page: bool,
+    /// Typography preset based on the story's genre/tone: "manhwa" (default),
+    /// "manga" (tighter lines, stronger busy-art halo) or "literary" (softer regular body).
+    #[serde(default)]
+    pub style_preset: String,
+    /// Allow slight horizontal condensing to keep long bubble text readable at a larger size.
+    #[serde(default = "d_true")]
+    pub auto_condense: bool,
+    #[serde(default = "d_min_hscale")]
+    pub min_hscale: f32,
+    #[serde(default = "d_max_lines_normal")]
+    pub max_lines_normal: usize,
 }
 fn d_quality() -> u8 {
     92
@@ -226,12 +237,22 @@ fn d_width() -> u32 {
 fn d_true() -> bool {
     true
 }
+fn d_min_hscale() -> f32 {
+    0.88
+}
+fn d_max_lines_normal() -> usize {
+    8
+}
 impl Default for RenderConfig {
     fn default() -> Self {
         Self {
             quality: d_quality(),
             max_width: d_width(),
             end_page: true,
+            style_preset: String::new(),
+            auto_condense: true,
+            min_hscale: d_min_hscale(),
+            max_lines_normal: d_max_lines_normal(),
         }
     }
 }

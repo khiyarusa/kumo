@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.8.0 — 2026-12-19
+
+- **Arbitrary-bubble cleaner hardening**: light bubbles no longer fall back to rectangular cleanup when glyph-core segmentation finds nothing (e.g. very low-contrast or outlined lettering); they always use the shape-agnostic paper-interior residual mask. Paper tolerance adapts across 58→175 RGB only when needed so irregular, tinted and gradient bubbles are cleaned cleanly without leaking outside their outline. New tests cover low-contrast text and a diamond-shaped bubble with coloured glow.
+- **Story-aware typography profiles** (`[render] style_preset`): `manhwa` (default), `manga` (tighter line rhythm, stronger contrast halo on busy art, more lines), `literary` (softer Vazirmatn Regular body, airier leading for story-heavy works). Per-series `series.json` can set `render` overrides (runner patches the per-series `config.toml`).
+- **Flexible text fitting & stretch**: tall/narrow bubbles get a dynamic line cap (up to 18 lines) instead of shrinking to a fixed 6-line box; optional bounded horizontal condensing (`auto_condense`, `min_hscale`, default 0.88) lays text out in a wider virtual column and scales it to the bubble so long lines stay larger and inside the box. New regression test verifies scaled text never leaves its rectangle.
+- **Multi-series production pipeline** (`pipeline/`): one runner for manhwa/manga/novels with series configs, stitched-slice band OCR + voting, per-series TM/state, QA/render gates, Telegram/D1/index/archive publisher, and bounded offload workers. Ships TBATE series assets; includes offline Python tests wired into CI.
+
+
 ## v0.7.2 — 2026-12-19
 
 - **Smarter shout classification**: long all-caps narration/caption boxes that merely quote an exclamation (e.g. `…WOULD EXCLAIM, "I SAW THE LIGHT!"…`) are no longer styled as short shout display lettering (which shrank long captions into tiny red text). Shouts remain short punchy lines; shout/profane bubbles allow up to 6 lines instead of 4.

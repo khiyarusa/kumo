@@ -758,19 +758,24 @@ pub fn clean_bubble_lettering(
             fallback_allowed = Some(allowed_bg.clone());
         }
     }
+    let have_seg = (base_labels.is_some() && base_allowed.is_some())
+        || (fallback_labels.is_some() && fallback_allowed.is_some());
+    if !have_seg && dark_paper {
+        clean_fallback_rect(
+            img, &rgb, &ddom, &dblur, cw, ch, cx0, cy0, rx0c, ry0c, rx1c, ry1c, bg,
+        );
+        return;
+    }
     let (bg_labels, allowed_bg) = if let (Some(l), Some(a)) = (base_labels, base_allowed) {
         (l, a)
     } else if let (Some(l), Some(a)) = (fallback_labels, fallback_allowed) {
         (l, a)
     } else {
-        clean_fallback_rect(
-            img, &rgb, &ddom, &dblur, cw, ch, cx0, cy0, rx0c, ry0c, rx1c, ry1c, bg,
-        );
-        return;
+        (vec![0u32; n], vec![false; 1])
     };
     let core = core_union;
     let raw_count = core.iter().filter(|&&c| c).count();
-    if raw_count < 2 {
+    if raw_count < 2 && dark_paper {
         clean_fallback_rect(
             img, &rgb, &ddom, &dblur, cw, ch, cx0, cy0, rx0c, ry0c, rx1c, ry1c, bg,
         );
@@ -896,90 +901,106 @@ pub fn clean_bubble_lettering(
         // reachable from the crop border and therefore never cleaned. Inside the expanded
         // cleanup region (text box + halo) every interior pixel that deviates from the locally
         // estimated clean paper is erased, including soft drop shadows and speed streaks.
-        const LIGHT_PAPER_TOL: i32 = 58;
-        let mut paper_like = vec![false; n];
-        for i in 0..n {
-            paper_like[i] = rgb_dist(rgb[i], bg) <= LIGHT_PAPER_TOL;
-        }
-        let (pl_labels, pl_infos) = label_blobs(&paper_like, cw, ch, false);
-        let mut selected = vec![false; pl_infos.len()];
-        for y in ry0c..ry1c {
-            for x in rx0c..rx1c {
-                let l = pl_labels[y * cw + x] as usize;
-                if l > 0 {
-                    selected[l] = true;
-                }
+        // Adaptive paper tolerance: strict first (prevents lease from pale art / panel),
+        // widen only when a tinted or gradient paper needs it to form a valid interior mask.
+        let mut interior = vec![false; n];
+        let mut have_interior = false;
+        for tol in [58i32, 90, 130, 175] {
+            let mut paper_like = vec![false; n];
+            for i in 0..n {
+                paper_like[i] = rgb_dist(rgb[i], bg) <= tol;
             }
-        }
-        if !selected.iter().any(|&v| v) {
-            for y in iy0..iy1 {
-                for x in ix0..ix1 {
+            let (pl_labels, pl_infos) = label_blobs(&paper_like, cw, ch, false);
+            let mut selected = vec![false; pl_infos.len()];
+            for y in ry0c..ry1c {
+                for x in rx0c..rx1c {
                     let l = pl_labels[y * cw + x] as usize;
                     if l > 0 {
                         selected[l] = true;
                     }
                 }
             }
-        }
-        let mut seed = vec![false; n];
-        for i in 0..n {
-            let l = pl_labels[i] as usize;
-            if l > 0 && selected[l] {
-                seed[i] = true;
-            }
-        }
-        let mut reachable = vec![false; n];
-        let mut q: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
-        for x in 0..cw {
-            for &y in &[0usize, ch - 1] {
-                let i = y * cw + x;
-                if !seed[i] && !reachable[i] {
-                    reachable[i] = true;
-                    q.push_back(i);
+            if !selected.iter().any(|&v| v) {
+                for y in iy0..iy1 {
+                    for x in ix0..ix1 {
+                        let l = pl_labels[y * cw + x] as usize;
+                        if l > 0 {
+                            selected[l] = true;
+                        }
+                    }
                 }
             }
-        }
-        for y in 0..ch {
-            for &x in &[0usize, cw - 1] {
-                let i = y * cw + x;
-                if !seed[i] && !reachable[i] {
-                    reachable[i] = true;
-                    q.push_back(i);
-                }
-            }
-        }
-        while let Some(i) = q.pop_front() {
-            let x = (i % cw) as i32;
-            let y = (i / cw) as i32;
-            for &(dx, dy) in &[(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
-                let nx = x + dx;
-                let ny = y + dy;
-                if nx < 0 || ny < 0 || nx >= cw as i32 || ny >= ch as i32 {
-                    continue;
-                }
-                let j = ny as usize * cw + nx as usize;
-                if !seed[j] && !reachable[j] {
-                    reachable[j] = true;
-                    q.push_back(j);
-                }
-            }
-        }
-        let mut interior = vec![false; n];
-        let mut interior_in_rect = 0usize;
-        for y in ry0c..ry1c {
-            for x in rx0c..rx1c {
-                if !reachable[y * cw + x] {
-                    interior_in_rect += 1;
-                }
-            }
-        }
-        if interior_in_rect * 100 >= rect_area * 25 {
+            let mut seed = vec![false; n];
             for i in 0..n {
-                interior[i] = !reachable[i];
+                let l = pl_labels[i] as usize;
+                if l > 0 && selected[l] {
+                    seed[i] = true;
+                }
             }
+            let mut reachable = vec![false; n];
+            let mut q: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+            for x in 0..cw {
+                for &y in &[0usize, ch - 1] {
+                    let i = y * cw + x;
+                    if !seed[i] && !reachable[i] {
+                        reachable[i] = true;
+                        q.push_back(i);
+                    }
+                }
+            }
+            for y in 0..ch {
+                for &x in &[0usize, cw - 1] {
+                    let i = y * cw + x;
+                    if !seed[i] && !reachable[i] {
+                        reachable[i] = true;
+                        q.push_back(i);
+                    }
+                }
+            }
+            while let Some(i) = q.pop_front() {
+                let x = (i % cw) as i32;
+                let y = (i / cw) as i32;
+                for &(dx, dy) in &[(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx < 0 || ny < 0 || nx >= cw as i32 || ny >= ch as i32 {
+                        continue;
+                    }
+                    let j = ny as usize * cw + nx as usize;
+                    if !seed[j] && !reachable[j] {
+                        reachable[j] = true;
+                        q.push_back(j);
+                    }
+                }
+            }
+            let mut cand = vec![false; n];
+            let mut interior_in_rect = 0usize;
+            for y in ry0c..ry1c {
+                for x in rx0c..rx1c {
+                    if !reachable[y * cw + x] {
+                        interior_in_rect += 1;
+                    }
+                }
+            }
+            if interior_in_rect * 100 >= rect_area * 25 {
+                for i in 0..n {
+                    cand[i] = !reachable[i];
+                }
+                interior = cand;
+                have_interior = true;
+                break;
+            }
+        }
+        if have_interior {
             allowed_mask = interior.clone();
         } else {
             interior = allowed_mask.clone();
+            if !interior.iter().any(|&v| v) {
+                clean_fallback_rect(
+                    img, &rgb, &ddom, &dblur, cw, ch, cx0, cy0, rx0c, ry0c, rx1c, ry1c, bg,
+                );
+                return;
+            }
         }
         let mut zone = vec![false; n];
         for i in 0..n {
@@ -1299,6 +1320,77 @@ struct DrawPrep {
     inner: Rect,
     max_size: f32,
     outline: Option<[u8; 4]>,
+    hscale: f32,
+}
+
+/// Typography profile chosen by the series story/genre (`[render] style_preset`).
+#[derive(Clone, Copy)]
+struct RenderProfile {
+    body_family: &'static str,
+    body_weight: u16,
+    body_line_factor: f32,
+    body_on_light: [u8; 4],
+    body_on_dark: [u8; 4],
+    body_shadow_on_light: bool,
+    thought_weight: u16,
+    thought_line_factor: f32,
+    system_weight: u16,
+    system_line_factor: f32,
+    max_lines_normal: usize,
+    busy_threshold: f32,
+    outline_light: [u8; 4],
+    outline_dark: [u8; 4],
+    min_hscale: f32,
+}
+
+fn profile_for(cfg: &Config) -> RenderProfile {
+    let preset = cfg.render.style_preset.trim().to_lowercase();
+    let base = RenderProfile {
+        body_family: FAMILY_NORMAL,
+        body_weight: 700,
+        body_line_factor: 1.45,
+        body_on_light: [17, 17, 17, 255],
+        body_on_dark: [244, 248, 255, 255],
+        body_shadow_on_light: true,
+        thought_weight: 400,
+        thought_line_factor: 1.55,
+        system_weight: 700,
+        system_line_factor: 1.4,
+        max_lines_normal: cfg.render.max_lines_normal.max(6),
+        busy_threshold: 0.22,
+        outline_light: [255, 255, 255, 210],
+        outline_dark: [4, 6, 14, 235],
+        min_hscale: cfg.render.min_hscale.clamp(0.78, 1.0),
+    };
+    match preset.as_str() {
+        "manga" => RenderProfile {
+            body_line_factor: 1.35,
+            body_on_light: [12, 12, 16, 255],
+            body_on_dark: [250, 250, 252, 255],
+            thought_line_factor: 1.5,
+            system_line_factor: 1.35,
+            max_lines_normal: cfg.render.max_lines_normal.max(8),
+            busy_threshold: 0.17,
+            outline_light: [255, 255, 255, 225],
+            outline_dark: [2, 4, 10, 240],
+            ..base
+        },
+        "literary" | "classic" | "novel" => RenderProfile {
+            body_weight: 400,
+            body_line_factor: 1.56,
+            body_on_light: [24, 24, 28, 255],
+            body_on_dark: [245, 245, 248, 255],
+            body_shadow_on_light: false,
+            thought_weight: 400,
+            thought_line_factor: 1.62,
+            system_weight: 700,
+            system_line_factor: 1.45,
+            max_lines_normal: cfg.render.max_lines_normal.max(10),
+            busy_threshold: 0.26,
+            ..base
+        },
+        _ => base,
+    }
 }
 
 /// Render all translated bubbles onto a page image.
@@ -1311,8 +1403,9 @@ pub fn render_page(
     mut img: RgbaImage,
     bubbles: &[Bubble],
     te: &mut TextEngine,
-    _cfg: &Config,
+    cfg: &Config,
 ) -> Result<(RgbaImage, RenderStats)> {
+    let prof = profile_for(cfg);
     let (w, h) = (img.width(), img.height());
     let orig = img.clone();
     let mut prep: Vec<DrawPrep> = Vec::new();
@@ -1336,7 +1429,7 @@ pub fn render_page(
         } else {
             0.0
         };
-        let (family, weight, line_factor, color, max_lines, shadow) = if plate {
+        let (family, weight, line_factor, color, mut max_lines, shadow) = if plate {
             match style {
                 Style::Sfx => (FAMILY_DISPLAY, 400, 1.25, [224u8, 179, 255, 255], 3, false),
                 Style::Ending => (FAMILY_NASTALIQ, 400, 2.0, [238u8, 244, 248, 255], 2, false),
@@ -1347,8 +1440,8 @@ pub fn render_page(
             match style {
                 Style::System => (
                     FAMILY_NORMAL,
-                    700,
-                    1.4,
+                    prof.system_weight,
+                    prof.system_line_factor,
                     if bg_light {
                         [11u8, 79, 179, 255]
                     } else {
@@ -1384,8 +1477,8 @@ pub fn render_page(
                 ),
                 Style::Thought => (
                     FAMILY_NORMAL,
-                    400,
-                    1.55,
+                    prof.thought_weight,
+                    prof.thought_line_factor,
                     if bg_light {
                         [69u8, 90, 100, 255]
                     } else {
@@ -1395,19 +1488,26 @@ pub fn render_page(
                     false,
                 ),
                 _ => (
-                    FAMILY_NORMAL,
-                    700,
-                    1.45,
+                    prof.body_family,
+                    prof.body_weight,
+                    prof.body_line_factor,
                     if bg_light {
-                        [17u8, 17, 17, 255]
+                        prof.body_on_light
                     } else {
-                        [244u8, 248, 255, 255]
+                        prof.body_on_dark
                     },
-                    6,
-                    bg_light,
+                    prof.max_lines_normal,
+                    bg_light && prof.body_shadow_on_light,
                 ),
             }
         };
+        // Tall / narrow bubbles can carry more lines; this keeps type larger in irregular shapes
+        // instead of shrinking to fit an arbitrary 6-line cap.
+        if !plate && matches!(style, Style::Normal | Style::Thought) {
+            let aspect = rect.h / rect.w.max(1.0);
+            let extra = ((aspect - 0.8).max(0.0) * 4.0) as usize;
+            max_lines = (max_lines + extra).min(18);
+        }
         let pad_x = (rect.w * 0.035).max(2.0);
         let pad_y = (rect.h * 0.03).max(2.0);
         let inner = Rect {
@@ -1420,6 +1520,39 @@ pub fn render_page(
             .clamp(20.0, 96.0)
             .min(rect.w * 0.5)
             .max(18.0);
+        // Optional slight horizontal condensing: if a narrow bubble must otherwise shrink the
+        // text, condense horizontally (bounded) to keep the lettering readable and substantial.
+        let mut hscale = 1.0f32;
+        if cfg.render.auto_condense && !plate && rot.abs() < 2.0 && text.chars().count() > 6 {
+            let hs = prof.min_hscale;
+            if hs < 0.985 {
+                let normal_fit = te.fit(
+                    &text,
+                    inner.w,
+                    inner.h,
+                    family,
+                    weight,
+                    max_size,
+                    8.0,
+                    line_factor,
+                    max_lines,
+                );
+                let cond_fit = te.fit(
+                    &text,
+                    inner.w / hs,
+                    inner.h,
+                    family,
+                    weight,
+                    max_size,
+                    8.0,
+                    line_factor,
+                    max_lines,
+                );
+                if cond_fit.fits && cond_fit.size >= normal_fit.size * 1.12 && cond_fit.size > 8.5 {
+                    hscale = hs;
+                }
+            }
+        }
         prep.push(DrawPrep {
             bi,
             rect,
@@ -1439,6 +1572,7 @@ pub fn render_page(
             inner,
             max_size,
             outline: None,
+            hscale,
         });
     }
     // Phase 1 — clean original lettering for every non-plate bubble on the untouched page.
@@ -1449,11 +1583,11 @@ pub fn render_page(
     }
     // Phase 1b — contrast halos are decided from the cleaned page, before any new text exists.
     for p in prep.iter_mut() {
-        if !p.plate && region_busy_with_bg(&img, p.rect, p.bg) > 0.22 {
+        if !p.plate && region_busy_with_bg(&img, p.rect, p.bg) > prof.busy_threshold {
             p.outline = Some(if p.bg_light {
-                [255u8, 255, 255, 210]
+                prof.outline_light
             } else {
-                [4u8, 6, 14, 235]
+                prof.outline_dark
             });
         }
     }
@@ -1505,7 +1639,7 @@ pub fn render_page(
             );
             r
         } else {
-            te.draw_fitted_checked(
+            te.draw_fitted_scaled(
                 &mut img,
                 t,
                 p.inner,
@@ -1518,6 +1652,7 @@ pub fn render_page(
                 p.max_lines,
                 p.shadow,
                 p.outline,
+                p.hscale,
             )
         };
         min_font = min_font.min(px);
@@ -2055,6 +2190,176 @@ mod tests {
         assert_eq!(img.get_pixel(295, 100)[0], 18);
         assert_eq!(img.get_pixel(10, 10)[0], 28);
         assert_eq!(img.get_pixel(10, 10)[2], 34);
+    }
+
+    #[test]
+    fn light_bubble_without_glyph_core_uses_interior_residual() {
+        // Low-contrast lettering (dist 55 from paper, below the strict glyph-core thresholds)
+        // on a light bubble must still be erased through the paper-interior residual pass.
+        let mut img = RgbaImage::from_pixel(220, 160, Rgba([28, 26, 34, 255]));
+        for y in 24..136 {
+            for x in 24..196 {
+                *img.get_pixel_mut(x, y) = Rgba([240, 240, 240, 255]);
+            }
+        }
+        for x in 24..196 {
+            for &y in &[24u32, 25, 134, 135] {
+                *img.get_pixel_mut(x, y) = Rgba([16, 16, 20, 255]);
+            }
+        }
+        for y in 24..136 {
+            for &x in &[24u32, 25, 194, 195] {
+                *img.get_pixel_mut(x, y) = Rgba([16, 16, 20, 255]);
+            }
+        }
+        for y in 62..98 {
+            for x in 60..160 {
+                if (60..92).contains(&x) || (100..126).contains(&x) || (136..160).contains(&x) {
+                    *img.get_pixel_mut(x, y) = Rgba([185, 185, 185, 255]);
+                }
+            }
+        }
+        let orig = img.clone();
+        let r = Rect {
+            x: 52.0,
+            y: 56.0,
+            w: 114.0,
+            h: 48.0,
+        };
+        let bg = paper_background(&orig, r);
+        assert!(luma(bg) > 200.0);
+        clean_bubble_lettering(&mut img, &orig, r, Some(bg));
+        let mid = img.get_pixel(76, 80);
+        assert!(
+            mid[0] > 220 && mid[1] > 220 && mid[2] > 220,
+            "low-contrast text must be erased, got {mid:?}"
+        );
+        assert_eq!(img.get_pixel(24, 80)[0], 16, "bubble outline must survive");
+        assert_eq!(img.get_pixel(10, 10)[2], 34, "outside art must survive");
+    }
+
+    #[test]
+    fn irregular_diamond_bubble_cleaned_without_outside_bleed() {
+        // Diamond-shaped bubble (any-shape): interior mask must follow the shape, erase dark
+        // lettering and a soft coloured shadow, keep the outline and dark outside untouched.
+        let mut img = RgbaImage::from_pixel(240, 200, Rgba([22, 24, 30, 255]));
+        let (cx, cy, rx, ry) = (120.0f32, 100.0f32, 92.0f32, 74.0f32);
+        let inside = |x: f32, y: f32| ((x - cx).abs() / rx + (y - cy).abs() / ry) <= 1.0;
+        for y in 0..200 {
+            for x in 0..240 {
+                if inside(x as f32, y as f32) {
+                    *img.get_pixel_mut(x as u32, y as u32) = Rgba([246, 244, 250, 255]);
+                }
+            }
+        }
+        // outline ring near the diamond edge
+        for y in 1..199 {
+            for x in 1..239 {
+                if inside(x as f32, y as f32)
+                    && (!inside(x as f32 - 2.0, y as f32)
+                        || !inside(x as f32 + 2.0, y as f32)
+                        || !inside(x as f32, y as f32 - 2.0)
+                        || !inside(x as f32, y as f32 + 2.0))
+                {
+                    *img.get_pixel_mut(x as u32, y as u32) = Rgba([18, 18, 24, 255]);
+                }
+            }
+        }
+        // soft coloured glow + bold purple text inside
+        for y in 76..126 {
+            for x in 72..168 {
+                if inside(x as f32, y as f32) {
+                    *img.get_pixel_mut(x as u32, y as u32) = Rgba([218, 196, 228, 255]);
+                }
+            }
+        }
+        for y in 88..112 {
+            for x in 86..154 {
+                *img.get_pixel_mut(x as u32, y as u32) = Rgba([86, 26, 148, 255]);
+            }
+        }
+        let orig = img.clone();
+        let r = Rect {
+            x: 76.0,
+            y: 80.0,
+            w: 88.0,
+            h: 40.0,
+        };
+        let bg = paper_background(&orig, r);
+        clean_bubble_lettering(&mut img, &orig, r, Some(bg));
+        let center = img.get_pixel(120, 100);
+        assert!(
+            center[0] > 230 && center[1] > 230 && center[2] > 230,
+            "diamond interior must be cleaned, got {center:?}"
+        );
+        assert_eq!(
+            img.get_pixel(5, 5)[0],
+            22,
+            "dark art outside bubble must stay intact"
+        );
+        // an outline pixel at the tip should remain dark
+        let tip = img.get_pixel(30, 100);
+        assert!(tip[0] < 80, "diamond outline must survive, got {tip:?}");
+    }
+
+    #[test]
+    fn scaled_text_fits_and_stays_inside_rect() {
+        let mut te = TextEngine::new();
+        let mut img = RgbaImage::from_pixel(240, 80, Rgba([0, 0, 0, 0]));
+        let rect = Rect {
+            x: 20.0,
+            y: 10.0,
+            w: 170.0,
+            h: 52.0,
+        };
+        let text = "این یک جمله‌ی آزمایشی برای بررسی فشردگی افقی است";
+        let (s1, fits1) = te.draw_fitted_scaled(
+            &mut img,
+            text,
+            rect,
+            FAMILY_NORMAL,
+            700,
+            [20, 20, 20, 255],
+            40.0,
+            8.0,
+            1.4,
+            8,
+            false,
+            None,
+            1.0,
+        );
+        assert!(fits1 && s1 >= 8.0);
+        let mut img2 = RgbaImage::from_pixel(240, 80, Rgba([0, 0, 0, 0]));
+        let (s2, fits2) = te.draw_fitted_scaled(
+            &mut img2,
+            text,
+            rect,
+            FAMILY_NORMAL,
+            700,
+            [20, 20, 20, 255],
+            40.0,
+            8.0,
+            1.4,
+            8,
+            false,
+            None,
+            0.85,
+        );
+        assert!(fits2 && s2 >= 8.0);
+        // condensed layout may use a larger font, and no drawn pixel leaves the rect bounds
+        let mut outside = 0;
+        for (x, y, p) in img2.enumerate_pixels() {
+            if p[3] > 8 {
+                if (x as f32) < rect.x - 1.0
+                    || (x as f32) > rect.x + rect.w + 1.0
+                    || (y as f32) < rect.y - 1.0
+                    || (y as f32) > rect.y + rect.h + 1.0
+                {
+                    outside += 1;
+                }
+            }
+        }
+        assert_eq!(outside, 0, "scaled text must stay inside its rectangle");
     }
 
     #[test]
