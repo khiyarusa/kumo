@@ -641,7 +641,7 @@ def publisher_loop():
             pub2 = set(PUBLISHED)
         nxt_unpub = next((k for k in CHAPTERS if k not in pub2), None)
         update_state(status='running', stage='running', current_chapter=nxt_unpub, last_chapter=nxt,
-                     published_frontier=nxt_unpub,
+                     published_frontier=nxt_unpub, chapters_published=len(pub2), chapters_total=len(CHAPTERS),
                      last_report={k: rep.get(k) for k in ('pages', 'bubbles', 'translated', 'tm_hits', 'min_font',
                                                           'shortened', 'quality_mode', 'qa_remaining', 'duration_secs')},
                      last_render={k: render.get(k) for k in ('size', 'pages', 'min_font', 'bubbles')})
