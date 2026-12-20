@@ -380,30 +380,6 @@ pub fn export_long_strip(
     Ok(paths)
 }
 
-/// Source lines from the next page for continuity (sidecar or existing cache only — never triggers
-/// extra vision calls).
-fn peek_next_source_texts(pages: &[PathBuf], pi: usize, cache_dir: &Path) -> Vec<String> {
-    if pi + 1 >= pages.len() {
-        return Vec::new();
-    }
-    let next = &pages[pi + 1];
-    let mut bubbles = load_sidecar(next).unwrap_or_default();
-    if bubbles.is_empty() {
-        let cp = cache_file(cache_dir, next);
-        if let Ok(t) = std::fs::read_to_string(cp) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) {
-                bubbles = parse_annotations(&v);
-            }
-        }
-    }
-    bubbles
-        .into_iter()
-        .filter(|b| !b.skip && !b.text.trim().is_empty())
-        .take(12)
-        .map(|b| b.text.chars().take(220).collect())
-        .collect()
-}
-
 /// Split an extremely tall rendered page (> 65,000 px) into JPEG-safe segments.
 fn split_rendered_page(rendered: image::RgbaImage) -> Vec<image::RgbaImage> {
     const MAX_H: u32 = 60_000;
@@ -622,6 +598,8 @@ pub fn run_translate_with_log(
     let mut render_secs = 0.0f64;
     let mut package_secs = 0.0f64;
 
+    // --- phase 1: load annotations for every page (cache > sidecar > vision prefetch) ---
+    let mut page_bubbles: Vec<Vec<Bubble>> = Vec::with_capacity(pages.len());
     for (pi, page_path) in pages.iter().enumerate() {
         let stem = page_path
             .file_stem()
@@ -683,30 +661,57 @@ pub fn run_translate_with_log(
             continue;
         }
         total_bubbles += bubbles.iter().filter(|b| !b.skip).count();
-        let t0 = Instant::now();
-        let lookahead = peek_next_source_texts(&pages, pi, &cache_dir);
-        let (n_tr, tm_hits) = {
-            let mut ctxt = crate::translate::TranslateCtx {
-                mock: opts.mock,
-                history: &mut history,
-                tm: if opts.mock { None } else { Some(&mut tm) },
-                series: &series,
-                quality: &quality_mode,
-                bible: &bible,
-                lookahead: &lookahead,
-                log,
+        page_bubbles.push(bubbles);
+    }
+    if opts.annotations_only {
+        log(&format!(
+            "{}: {}",
+            tr(lang, "translate.finished"),
+            cache_dir.display()
+        ));
+        return Ok(None);
+    }
+
+    // --- phase 2: translate the whole chapter as ONE cross-page batch ---
+    // Previously each page was translated separately, repeating the system prompt / glossary /
+    // story-bible and 5 ultra stages for every ~7-bubble page (60+ LLM calls per chapter).
+    // Batching all pages into 60-bubble chunks keeps the same ultra quality (and gives the model
+    // the full chapter context) while cutting LLM calls and prompt overhead by ~5-10x.
+    {
+        let mut flat: Vec<Bubble> = Vec::new();
+        let mut bounds: Vec<(usize, usize)> = Vec::with_capacity(page_bubbles.len());
+        for pb in &page_bubbles {
+            let start = flat.len();
+            flat.extend(pb.iter().cloned());
+            bounds.push((start, flat.len()));
+        }
+        let mut n_tr = 0usize;
+        let mut tm_hits = 0usize;
+        if !flat.is_empty() {
+            let t0 = Instant::now();
+            let lookahead: Vec<String> = Vec::new();
+            let (a, b) = {
+                let mut ctxt = crate::translate::TranslateCtx {
+                    mock: opts.mock,
+                    history: &mut history,
+                    tm: if opts.mock { None } else { Some(&mut tm) },
+                    series: &series,
+                    quality: &quality_mode,
+                    bible: &bible,
+                    lookahead: &lookahead,
+                    log,
+                };
+                translate_bubbles(&mut flat, &cfg, &mut ctxt)?
             };
-            translate_bubbles(&mut bubbles, &cfg, &mut ctxt)?
-        };
-        translate_secs += t0.elapsed().as_secs_f64();
-        if !opts.mock {
-            let left = crate::qa::check_bubbles(&bubbles, &cfg).len();
+            n_tr = a;
+            tm_hits = b;
+            translate_secs += t0.elapsed().as_secs_f64();
+        }
+        if !opts.mock && !flat.is_empty() {
+            let left = crate::qa::check_bubbles(&flat, &cfg).len();
             total_qa_remaining += left;
             if left > 0 {
-                log(&format!(
-                    "QA: {left} issue(s) left on page {} for manual review",
-                    pi + 1
-                ));
+                log(&format!("QA: {left} issue(s) left for manual review"));
             }
         }
         total_tm_hits += tm_hits;
@@ -719,106 +724,121 @@ pub fn run_translate_with_log(
                 ai_new
             ));
         }
-        write_json(&cache_path, &annotations_to_json(&bubbles))?;
-        if opts.translate_only {
-            continue;
+        for (pi, page_path) in pages.iter().enumerate() {
+            let (s, e) = bounds[pi];
+            let pb: Vec<Bubble> = flat[s..e].to_vec();
+            write_json(
+                &cache_file(&cache_dir, page_path),
+                &annotations_to_json(&pb),
+            )?;
+            page_bubbles[pi] = pb;
         }
-
-        log(&format!(
-            "{} {} / {} — {}",
-            tr(lang, "translate.rendering"),
-            pi + 1,
-            pages.len(),
-            stem
-        ));
-        // Memory-friendly: never clone the RGBA page up-front. If an auto-shorten retry is
-        // needed we reload the original from disk instead of keeping a second full-size image.
-        let t0 = Instant::now();
-        let mut stats;
-        let mut rendered;
-        {
-            let original = image::open(&image_path)
-                .with_context(|| format!("opening {}", image_path.display()))?
-                .to_rgba8();
-            let (img, st) = render_page(original, &bubbles, &mut te, &cfg)?;
-            rendered = img;
-            stats = st;
+        if !opts.mock {
+            tm::save_best_effort(&mut tm);
         }
-        let mut shorten_round = 0u32;
-        while !stats.overflow.is_empty()
-            && !opts.mock
-            && cfg.style.auto_shorten
-            && shorten_round < 2
-        {
-            shorten_round += 1;
-            log(&format!(
-                "{} bubble(s) overflow on page {} — asking AI for shorter phrasing (pass {})",
-                stats.overflow.len(),
-                pi + 1,
-                shorten_round
-            ));
-            match shorten_bubbles(&mut bubbles, &stats.overflow, &cfg, log) {
-                Ok(n) if n > 0 => {
-                    total_shortened += n;
-                    write_json(&cache_path, &annotations_to_json(&bubbles))?;
-                    let original = image::open(&image_path)
-                        .with_context(|| format!("re-opening {}", image_path.display()))?
-                        .to_rgba8();
-                    let refit = render_page(original, &bubbles, &mut te, &cfg)?;
-                    rendered = refit.0;
-                    stats = refit.1;
-                }
-                Ok(_) => break,
-                Err(e) => {
-                    log(&format!("auto-shorten skipped: {e}"));
-                    break;
-                }
-            }
-        }
-        render_secs += t0.elapsed().as_secs_f64();
-        if !stats.overflow.is_empty() && shorten_round > 0 {
-            log(&format!(
-                "note: {} bubble(s) still tight after shortening",
-                stats.overflow.len()
-            ));
-        }
-        if stats.bubbles > 0 {
-            min_font_overall = min_font_overall.min(stats.min_font);
-        }
-        if write_pages && !pages_cleared {
-            clear_old_pages(&pages_dir);
-            pages_cleared = true;
-        }
-        let segments = split_rendered_page(rendered);
-        let seg_count = segments.len();
-        for (seg_i, seg) in segments.iter().enumerate() {
-            let jp = encode_jpeg(seg, cfg.render.quality)?;
-            let fname = if seg_count == 1 {
-                format!("{:03}_{}.jpg", pi + 1, stem)
-            } else {
-                format!("{:03}_{}-{}.jpg", pi + 1, stem, seg_i + 1)
-            };
-            if write_pages {
-                write_atomic(&pages_dir.join(&fname), &jp.jpeg)?;
-            }
-            chapter_pages.push((fname, jp));
-        }
-        if seg_count > 1 {
-            log(&format!(
-                "page {} was taller than JPEG limits and was split into {} sheets",
-                pi + 1,
-                seg_count
-            ));
-        }
+    }
+    if opts.translate_only {
         tm::save_best_effort(&mut tm);
     }
-    if opts.annotations_only {
-        log(&format!(
-            "{}: {}",
-            tr(lang, "translate.finished"),
-            cache_dir.display()
-        ));
-        return Ok(None);
+
+    // --- phase 3: render every page from the translated bubbles (translate-only skips this) ---
+    if !opts.translate_only {
+        for (pi, page_path) in pages.iter().enumerate() {
+            let stem = page_path
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| format!("{:03}", pi + 1));
+            let cache_path = cache_file(&cache_dir, page_path);
+            let image_path = page_path.clone();
+            let mut bubbles = page_bubbles[pi].clone();
+            log(&format!(
+                "{} {} / {} — {}",
+                tr(lang, "translate.rendering"),
+                pi + 1,
+                pages.len(),
+                stem
+            ));
+            // Memory-friendly: never clone the RGBA page up-front. If an auto-shorten retry is
+            // needed we reload the original from disk instead of keeping a second full-size image.
+            let t0 = Instant::now();
+            let mut stats;
+            let mut rendered;
+            {
+                let original = image::open(&image_path)
+                    .with_context(|| format!("opening {}", image_path.display()))?
+                    .to_rgba8();
+                let (img, st) = render_page(original, &bubbles, &mut te, &cfg)?;
+                rendered = img;
+                stats = st;
+            }
+            let mut shorten_round = 0u32;
+            while !stats.overflow.is_empty()
+                && !opts.mock
+                && cfg.style.auto_shorten
+                && shorten_round < 2
+            {
+                shorten_round += 1;
+                log(&format!(
+                    "{} bubble(s) overflow on page {} — asking AI for shorter phrasing (pass {})",
+                    stats.overflow.len(),
+                    pi + 1,
+                    shorten_round
+                ));
+                match shorten_bubbles(&mut bubbles, &stats.overflow, &cfg, log) {
+                    Ok(n) if n > 0 => {
+                        total_shortened += n;
+                        write_json(&cache_path, &annotations_to_json(&bubbles))?;
+                        let original = image::open(&image_path)
+                            .with_context(|| format!("re-opening {}", image_path.display()))?
+                            .to_rgba8();
+                        let refit = render_page(original, &bubbles, &mut te, &cfg)?;
+                        rendered = refit.0;
+                        stats = refit.1;
+                    }
+                    Ok(_) => break,
+                    Err(e) => {
+                        log(&format!("auto-shorten skipped: {e}"));
+                        break;
+                    }
+                }
+            }
+            render_secs += t0.elapsed().as_secs_f64();
+            if !stats.overflow.is_empty() && shorten_round > 0 {
+                log(&format!(
+                    "note: {} bubble(s) still tight after shortening",
+                    stats.overflow.len()
+                ));
+            }
+            if stats.bubbles > 0 {
+                min_font_overall = min_font_overall.min(stats.min_font);
+            }
+            if write_pages && !pages_cleared {
+                clear_old_pages(&pages_dir);
+                pages_cleared = true;
+            }
+            let segments = split_rendered_page(rendered);
+            let seg_count = segments.len();
+            for (seg_i, seg) in segments.iter().enumerate() {
+                let jp = encode_jpeg(seg, cfg.render.quality)?;
+                let fname = if seg_count == 1 {
+                    format!("{:03}_{}.jpg", pi + 1, stem)
+                } else {
+                    format!("{:03}_{}-{}.jpg", pi + 1, stem, seg_i + 1)
+                };
+                if write_pages {
+                    write_atomic(&pages_dir.join(&fname), &jp.jpeg)?;
+                }
+                chapter_pages.push((fname, jp));
+            }
+            if seg_count > 1 {
+                log(&format!(
+                    "page {} was taller than JPEG limits and was split into {} sheets",
+                    pi + 1,
+                    seg_count
+                ));
+            }
+            tm::save_best_effort(&mut tm);
+        }
     }
     if opts.translate_only {
         tm::save_best_effort(&mut tm);

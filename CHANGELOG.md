@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.2 — 2026-12-20
+
+- **Cross-page batch translation (major speedup, same ultra quality)**: `translate` / `translate-only` now loads all pages' bubbles and translates the whole chapter as one batch (60-bubble chunks) instead of repeating the system prompt, glossary, story bible and all 5 ultra stages for every ~7-bubble page. This cuts LLM calls and prompt overhead by ~5–10×, gives the model full chapter context across chunks, and writes the combined results back to each page's annotation cache before rendering. `annotations-only`, `--force`, per-page render, overflow auto-shorten and translate-only reports are preserved; 57 Rust tests pass.
+
+
 ## v0.8.1 — 2026-12-20
 
 - **Smarter glossary QA matching**: multi-word Persian glossary targets now pass when a few natural modifier words appear between the target words (e.g. «آکادمی معروف زایرس» satisfies «آکادمی زایرس», «آرتورِ جوان لیوین» satisfies «آرتور لیوین») instead of falsely blocking chapters with `glossary_missing`. Single-word targets stay strict, missing target words still fail, and regression tests cover both cases.
