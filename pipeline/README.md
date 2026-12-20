@@ -77,10 +77,13 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
   source or `local_chapters_dir` (a folder of `.txt/.md/.html/.epub` chapters sorted naturally).
 - `extraction.mode`: `auto` (default: detected per chapter), `slices`, or `full`.
 - `extraction.ocr_band_height` / `ocr_band_step`: band geometry for sliced sources (defaults 8500 / 5500).
+- `translation.workers` (22) and `translation.render_workers` (2): parallel chapter workers and
+  parallel render workers on catcher-proud (override with `--workers` / `KUMO_RENDER_WORKERS`).
 - `render`: KUMO `[render]` overrides patched into the per-series home config (`style_preset`
   `manhwa`/`manga`/`literary`, `auto_condense`, `max_lines_normal`).
-- `delegation`: `odd` (or `even`) delegates those chapters to the Moz translate+render worker;
-  the main host runner only translates/renders even chapters and publisher stays strictly ordered.
+- `delegation`: deterministic split for the Moz translate+render workers: `odd`, `even`, or
+  `modN:R` (e.g. `mod8:0` = every 8th chapter goes to Moz, balanced against 22 local + 3 Moz
+  workers). Moz-rendered chapters arrive with `render.done`; the publisher stays strictly ordered.
 - `fallback`: optional alternate provider for placeholder chapters, e.g.
   `{"provider": "manhwa18", "series_url": "https://manhwa18.cc/webtoon/...", "referer": "https://manhwa18.cc/"}`.
   `extract_comic.py` detects ad-only card pages automatically and runs `alt_source.py` instead.
@@ -181,7 +184,9 @@ accordingly, verifying the magic before KUMO ever sees the input.
 ## Quality gates
 
 - KUMO ultra mode: draft → fidelity audit → editor review → critique/revise → back-translation
-  check → heuristic QA + targeted repair (2 rounds).
+  check → heuristic QA + targeted repair (2 rounds). Since v0.8.2 the whole chapter is translated
+  as one cross-page batch (60-bubble chunks) instead of per page, cutting repeated prompt/glossary/
+  bible input tokens by ~10× while keeping the same ultra passes and full-chapter context.
 - Runner external QA runs `kumo qa` over the chapter cache. Blocking issues stop the series for
   supervision; benign `duplicate` warnings (same address repeated in two bubbles) are logged and
   recorded in `qa_duplicate_warnings.json`.
