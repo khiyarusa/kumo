@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.6 — 2026-12-20
+
+- **Bubble-cleaning pass cascade fix (render speedup)**: light-paper bubbles now stop the threshold cascade as soon as the strictest pass yields a qualifying glyph core (the residual paper-deviation pass already cleans the entire bubble interior in the cleanup zone, so lower-threshold passes were pure wasted CPU); dark/glowing bubbles keep the solid-core requirement. 58 Rust tests pass.
+
+
 ## v0.8.5 — 2026-12-20
 
 - **Faster bubble cleaning (render speedup)**: glyph-core segmentation stops at the strictest threshold pass that already captures a solid glyph core (≥8% of the text box) instead of running all five full-crop passes; anti-aliasing, soft glow and low-contrast remnants are still erased by the residual paper-deviation pass. Cuts render CPU per chapter substantially with identical normal-bubble output; 58 Rust tests pass.

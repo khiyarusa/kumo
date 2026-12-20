@@ -29,7 +29,7 @@
   },
   "translation": {
     "quality": "ultra",
-    "workers": 22,
+    "workers": 12,
     "render_workers": 2
   },
   "render": {

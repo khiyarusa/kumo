@@ -757,10 +757,14 @@ pub fn clean_bubble_lettering(
             fallback_labels = Some(bg_labels.clone());
             fallback_allowed = Some(allowed_bg.clone());
         }
-        // The strictest qualifying pass already isolated a solid glyph core (>=8% of the text
-        // box). Lower-threshold passes only add faint halo/glow fragments which the residual
-        // paper-deviation pass below captures anyway, so stop the expensive full-crop passes
-        // here. This cuts per-bubble cleanup work by ~3-5x without changing normal bubbles.
+        // Once a pass isolates a qualifying glyph core there is no need to run the remaining
+        // lower-threshold full-crop passes: for light paper bubbles the residual paper-deviation
+        // pass erases every non-paper pixel in the whole cleanup zone regardless of the core
+        // threshold; for dark/glowing bubbles wait until a solid core (>=8% of the text box) is
+        // found so wide glow/shadow halos stay anchored correctly.
+        if !dark_paper && fallback_labels.is_some() {
+            break;
+        }
         if base_labels.is_some() {
             break;
         }

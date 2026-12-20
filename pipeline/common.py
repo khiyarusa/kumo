@@ -332,7 +332,7 @@ class Kuru:
                 time.sleep(1.5 * (attempt + 1))
         raise RuntimeError(f'image download failed: {url[:90]} ({last})')
 
-    def pctr(self, source: str, series_id: str, url: str | None, y0: int, y1: int, timeout: int = 120, retries: int = 5,
+    def pctr(self, source: str, series_id: str, url: str | None, y0: int, y1: int, timeout: int = 120, retries: int = 9,
              img_jpeg: bytes | None = None, h: int | None = None) -> dict:
         """OCR/translate a page/band through KURU Pro AI. Returns the raw JSON response.
 
@@ -366,7 +366,7 @@ class Kuru:
             except Exception as e:  # noqa: BLE001
                 last = e
                 busy = False
-            time.sleep((5.0 * (attempt + 1)) if busy else (2.0 * (attempt + 1)))
+            time.sleep((min(25.0, 6.0 * (attempt + 1))) if busy else (2.0 * (attempt + 1)))
         raise RuntimeError(f'KURU OCR failed for {(url or "inline-image")[:80]}: {last}')
 
 
