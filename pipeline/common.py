@@ -347,8 +347,10 @@ class Kuru:
             rel = '/img?s=' + source + '&u=' + quote(url or '', safe='')
             body = {'page': True, 'src': rel, 'y0': int(y0), 'y1': int(y1), 'to': 'fa', 'ser': f'{source}/{series_id}', 'boost': True}
         last = None
-        busy = False
-        for attempt in range(retries):
+        deadline = time.time() + max(120.0, float(timeout) * 2.0)
+        attempt = 0
+        busy_polls = 0
+        while True:
             try:
                 r = self._session.post(
                     f'{self.base}/api/pctr', headers=self.headers(json_ct=True, auth=True),
@@ -362,11 +364,22 @@ class Kuru:
                     return d
                 err = str(d.get('error', '')).lower() if isinstance(d, dict) else ''
                 last = RuntimeError(f'HTTP {r.status_code}: {str(d)[:120]}')
-                busy = err in ('pc_busy', 'busy', 'offline', 'pro_offline')
+                busy = err in ('pc_busy', 'busy', 'offline', 'pro_offline') or 'pc_busy' in str(d)
             except Exception as e:  # noqa: BLE001
                 last = e
                 busy = False
-            time.sleep((min(25.0, 6.0 * (attempt + 1))) if busy else (2.0 * (attempt + 1)))
+            if busy:
+                # KURU Pro OCR is a tiny shared slot: poll quickly instead of sleeping for long
+                # backoffs, so whichever of our workers gets the slot next keeps it saturated.
+                busy_polls += 1
+                if time.time() > deadline:
+                    break
+                time.sleep(0.45 + 0.12 * (busy_polls % 6))
+            else:
+                attempt += 1
+                if attempt >= retries:
+                    break
+                time.sleep(2.0 * attempt)
         raise RuntimeError(f'KURU OCR failed for {(url or "inline-image")[:80]}: {last}')
 
 
