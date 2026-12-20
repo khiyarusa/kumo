@@ -14,6 +14,7 @@ pub struct AiClient {
     pub timeout_secs: u64,
     pub temperature: f32,
     pub max_tokens: u32,
+    pub disable_thinking: bool,
 }
 
 impl AiClient {
@@ -42,6 +43,7 @@ impl AiClient {
             timeout_secs: ai.timeout_secs,
             temperature: ai.temperature as f32,
             max_tokens: ai.max_tokens,
+            disable_thinking: ai.disable_thinking,
         })
     }
 
@@ -59,22 +61,26 @@ impl AiClient {
         temperature: f32,
         max_tokens: u32,
     ) -> Result<String> {
-        let body = json!({
-            "model": self.model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        });
         let agent = ureq::AgentBuilder::new()
             .timeout(Duration::from_secs(self.timeout_secs.max(10)))
             .build();
         let mut last_err: Option<String> = None;
+        let mut send_thinking_field = self.disable_thinking;
         for attempt in 0..4u32 {
+            let mut body = json!({
+                "model": self.model,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            });
+            if send_thinking_field {
+                body["thinking"] = json!({"type": "disabled"});
+            }
             let resp = agent
                 .post(&self.endpoint())
                 .set("Authorization", &format!("Bearer {}", self.api_key))
                 .set("Content-Type", "application/json")
-                .send_json(body.clone());
+                .send_json(body);
             match resp {
                 Ok(r) => {
                     let v: Value = r.into_json().context("AI response was not JSON")?;
@@ -111,6 +117,12 @@ impl AiClient {
                     let body_txt = r.into_string().unwrap_or_default();
                     let snippet: String = body_txt.chars().take(300).collect();
                     last_err = Some(format!("HTTP {code}: {snippet}"));
+                    // Older OpenAI-compatible servers may reject the `thinking` field with 400;
+                    // transparently retry without it.
+                    if code == 400 && send_thinking_field {
+                        send_thinking_field = false;
+                        continue;
+                    }
                     if code == 429 || code >= 500 {
                         std::thread::sleep(Duration::from_millis(
                             800 * (attempt as u64 + 1) * (attempt as u64 + 1),

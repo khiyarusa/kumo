@@ -24,6 +24,8 @@ timeout_secs = 240
 vision_max_side = 1100
 # Parallel vision requests when pre-reading pages (1-4); 2 is a safe default
 vision_concurrency = 2
+# Disable hidden reasoning tokens on thinking-capable models (sends `thinking: {type: disabled}`)
+disable_thinking = false
 
 [style]
 tone = "colloquial"
@@ -136,6 +138,10 @@ pub struct AiConfig {
     pub vision_max_side: u32,
     #[serde(default = "d_vision_conc")]
     pub vision_concurrency: u32,
+    /// Send `"thinking": {"type": "disabled"}` for models that otherwise spend hidden
+    /// reasoning tokens on every call (e.g. DeepSeek V4.1 Flash on tokenrouter).
+    #[serde(default)]
+    pub disable_thinking: bool,
 }
 fn d_base() -> String {
     "https://api.deepseek.com/v1".into()
@@ -170,6 +176,7 @@ impl Default for AiConfig {
             timeout_secs: d_timeout(),
             vision_max_side: d_vision_side(),
             vision_concurrency: d_vision_conc(),
+            disable_thinking: false,
         }
     }
 }

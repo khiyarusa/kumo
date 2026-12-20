@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.3 — 2026-12-20
+
+- **Disable hidden reasoning tokens for thinking-capable models** (`[ai] disable_thinking = true`): tokenrouter's DeepSeek V4.1 Flash free model was spending most of its output budget on hidden `reasoning_content` (e.g. 70 of 82 tokens on a one-line prompt), causing minutes of latency and rate limiting per chapter. KUMO now sends `"thinking": {"type": "disabled"}` when configured (with automatic retry without the field if a server rejects it with HTTP 400). Tiny-prompt test: 20.6s / 82 tokens → 4.3s / 9 tokens. Combined with v0.8.2 cross-page batching this cuts translation time without changing the model, ultra quality passes, glossary or story bible.
+
+
 ## v0.8.2 — 2026-12-20
 
 - **Cross-page batch translation (major speedup, same ultra quality)**: `translate` / `translate-only` now loads all pages' bubbles and translates the whole chapter as one batch (60-bubble chunks) instead of repeating the system prompt, glossary, story bible and all 5 ultra stages for every ~7-bubble page. This cuts LLM calls and prompt overhead by ~5–10×, gives the model full chapter context across chunks, and writes the combined results back to each page's annotation cache before rendering. `annotations-only`, `--force`, per-page render, overflow auto-shorten and translate-only reports are preserved; 57 Rust tests pass.
