@@ -20,7 +20,7 @@
   "bible": "story-bible.md",
   "series_name": "Chainsaw Man",
   "translator": "KUMO Studio (v0.8.0 ultra)",
-  "delegation": "odd",
+  "delegation": "mod8:0",
   "extraction": {
     "mode": "full",
     "ocr_concurrency": 4,
@@ -28,7 +28,8 @@
   },
   "translation": {
     "quality": "ultra",
-    "workers": 16
+    "workers": 22,
+    "render_workers": 2
   },
   "render": {
     "style_preset": "manga",

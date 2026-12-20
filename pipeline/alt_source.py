@@ -11,14 +11,10 @@ overlapping OCR bands and writes the same `extract.json` schema as `extract_comi
 from __future__ import annotations
 
 import concurrent.futures
-import io
 import os
 import re
 import time
 from pathlib import Path
-
-import requests
-from PIL import Image
 
 from common import Kuru, Paths, Series, log, now_iso, write_json_atomic
 
@@ -49,7 +45,7 @@ def looks_placeholder(dims: list, ocr_results: list | None = None, ocr_bands: li
     return matched >= max(3, int(len(texts) * 0.8))
 
 
-def _fetch_manhwa18_urls(fb: dict, key: str, session: requests.Session) -> list[str]:
+def _fetch_manhwa18_urls(fb: dict, key: str, session) -> list[str]:
     base = str(fb['series_url']).rstrip('/')
     url = f'{base}/chapter-{key}'
     last = None
@@ -73,7 +69,9 @@ def _fetch_manhwa18_urls(fb: dict, key: str, session: requests.Session) -> list[
     raise RuntimeError(f'fallback page fetch failed ({url}): {last}')
 
 
-def _download(session: requests.Session, url: str, dest: Path, referer: str) -> Path:
+def _download(session, url: str, dest: Path, referer: str) -> Path:
+    import io
+    from PIL import Image
     last = None
     for attempt in range(3):
         try:
@@ -96,6 +94,11 @@ def _download(session: requests.Session, url: str, dest: Path, referer: str) -> 
 
 def run_alt_extract(series: Series, paths: Paths, key: str, kuru: Kuru, tag: str = 'E') -> dict:
     """Fetch the chapter from the configured fallback provider, OCR bands, write extract.json."""
+    import io
+
+    import requests
+    from PIL import Image
+
     fb = series.data.get('fallback') or {}
     provider = str(fb.get('provider') or '').lower()
     if provider != 'manhwa18':

@@ -21,7 +21,7 @@
   "bible": "story-bible.md",
   "series_name": "The Beginning After The End",
   "translator": "KUMO Studio (v0.7.2 ultra)",
-  "delegation": "odd",
+  "delegation": "mod8:0",
   "extraction": {
     "mode": "auto",
     "max_page_height": 10500,
@@ -30,7 +30,8 @@
   },
   "translation": {
     "quality": "ultra",
-    "workers": 16
+    "workers": 22,
+    "render_workers": 2
   },
   "render": {
     "style_preset": "manhwa",
