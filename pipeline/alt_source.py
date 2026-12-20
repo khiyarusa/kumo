@@ -16,7 +16,8 @@ import re
 import time
 from pathlib import Path
 
-from common import Kuru, Paths, Series, log, now_iso, write_json_atomic
+from common import Kuru, Paths, Series, load_env, log, now_iso, write_json_atomic
+import vlm_ocr
 
 UA = ('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
       'Chrome/124.0 Safari/537.36')
@@ -215,8 +216,13 @@ def run_alt_extract(series: Series, paths: Paths, key: str, kuru: Kuru, tag: str
     conc_ocr = int(os.environ.get('KUMO_OCR_CONCURRENCY') or ex_cfg.get('ocr_concurrency', 4))
     kuru.login()
 
+    vlm_env = load_env(series.base)
+
     def ocr_band(bi, y0, bh, jpeg):
-        d = kuru.pctr(series.source, series.source_id, None, 0, bh, timeout=150, img_jpeg=jpeg, h=bh)
+        if vlm_ocr.enabled():
+            d = vlm_ocr.vlm_ocr(jpeg, W, bh, env=vlm_env, logger=lambda m: log(tag, f'ch{key}: {m}'))
+        else:
+            d = kuru.pctr(series.source, series.source_id, None, 0, bh, timeout=150, img_jpeg=jpeg, h=bh)
         items = []
         for it in (d.get('items') or []):
             if not isinstance(it, dict):

@@ -19,6 +19,7 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import vlm_ocr
 from alt_source import looks_placeholder, run_alt_extract
 from common import Kuru, Paths, key_from_chapter, load_env, load_series, log, now_iso, write_json_atomic, read_json
 
@@ -250,7 +251,10 @@ def main() -> None:
         log('E', f'ch{key}: {len(band_imgs)} OCR band(s) built from {len(dims)} slices (W={W}, H={total_h})')
 
         def ocr_band(bi, y0, bh, jpeg):
-            d = kuru.pctr(series.source, series.source_id, None, 0, bh, timeout=150, img_jpeg=jpeg, h=bh)
+            if vlm_ocr.enabled():
+                d = vlm_ocr.vlm_ocr(jpeg, W, bh, env=env, logger=lambda m: log('E', f'ch{key}: {m}'))
+            else:
+                d = kuru.pctr(series.source, series.source_id, None, 0, bh, timeout=150, img_jpeg=jpeg, h=bh)
             items = []
             for it in (d.get('items') or []):
                 if not isinstance(it, dict):
@@ -285,11 +289,25 @@ def main() -> None:
         n_items = sum(len(b['items']) for b in ocr_bands)
         log('E', f'ch{key}: OCR done in {time.time()-t_ocr:.1f}s, {n_items} raw band items')
     else:
+        def ocr_full_one(i: int) -> dict:
+            w, h = dims[i]
+            if vlm_ocr.enabled():
+                raw_path = work / raw_files[i]
+                data = raw_path.read_bytes()
+                if raw_path.suffix.lower() not in ('.jpg', '.jpeg'):
+                    im = Image.open(raw_path).convert('RGB')
+                    buf = io.BytesIO()
+                    im.save(buf, 'JPEG', quality=90, subsampling=2)
+                    data = buf.getvalue()
+                d = vlm_ocr.vlm_ocr(data, w, h, env=env, logger=lambda m: log('E', f'ch{key} p{i + 1}: {m}'))
+            else:
+                d = ocr_one(kuru, series.source, series.source_id, pages[i], w, h)
+            return d
+
         with concurrent.futures.ThreadPoolExecutor(max_workers=conc_ocr) as ex:
             futs = {}
             for i, url in enumerate(pages):
-                w, h = dims[i]
-                futs[ex.submit(ocr_one, kuru, series.source, series.source_id, url, w, h)] = i
+                futs[ex.submit(ocr_full_one, i)] = i
             results = [None] * len(pages)
             done = 0
             for f in concurrent.futures.as_completed(futs):

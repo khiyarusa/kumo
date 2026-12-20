@@ -84,6 +84,11 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
 - `delegation`: deterministic split for the Moz translate+render workers: `odd`, `even`, or
   `modN:R` (e.g. `mod8:0` = every 8th chapter goes to Moz, balanced against 22 local + 3 Moz
   workers). Moz-rendered chapters arrive with `render.done`; the publisher stays strictly ordered.
+- `KUMO_OCR_BACKEND=vlm`: use the multimodal tokenrouter model (DeepSeek V4.1 Flash free,
+  `VLM_API_KEY`) as an OCR/box backend for OCR bands and full pages instead of KURU Pro OCR.
+  Used automatically for gap/fallback extraction when KURU `/api/pctr` is busy/unavailable;
+  tall bands are downscaled to 2400px before the vision call and boxes are mapped back to
+  original pixel coordinates. Output schema is identical to KURU OCR (bubbles + boxes + text).
 - `fallback`: optional alternate provider for placeholder chapters, e.g.
   `{"provider": "manhwa18", "series_url": "https://manhwa18.cc/webtoon/...", "referer": "https://manhwa18.cc/"}`.
   `extract_comic.py` detects ad-only card pages or a dead/1×1/corrupt primary page automatically and
