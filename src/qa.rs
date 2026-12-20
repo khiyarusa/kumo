@@ -74,6 +74,81 @@ fn loose(s: &str) -> String {
     collapse_ws(&s.replace('\u{200c}', " ")).to_lowercase()
 }
 
+/// True when a multi-word glossary target appears in the translation allowing a few intervening
+/// words (Persian often inserts adjectives/ezafe inside names, e.g. «آکادمی معروف زایرس» still
+/// uses the glossary term «آکادمی زایرس»). Single-word targets must still appear verbatim.
+fn glossary_target_present(tr_loose: &str, dst_loose: &str) -> bool {
+    if tr_loose.contains(dst_loose) {
+        return true;
+    }
+    let trim_token = |t: &str| -> String {
+        t.trim_matches(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '.' | '!'
+                        | '?'
+                        | '؟'
+                        | '…'
+                        | '،'
+                        | ','
+                        | '؛'
+                        | ';'
+                        | ':'
+                        | '"'
+                        | '\''
+                        | '«'
+                        | '»'
+                        | '“'
+                        | '”'
+                        | ')'
+                        | '('
+                        | ']'
+                        | '['
+                        | '-'
+                        | '—'
+                        | 'ـ'
+                )
+                || ('\u{064B}'..='\u{0652}').contains(&c)
+                || c == '\u{0670}'
+        })
+        .to_string()
+    };
+    let dst_tokens: Vec<String> = dst_loose
+        .split_whitespace()
+        .map(trim_token)
+        .filter(|t| !t.is_empty())
+        .collect();
+    if dst_tokens.len() < 2 {
+        return false;
+    }
+    let tr_tokens: Vec<String> = tr_loose.split_whitespace().map(trim_token).collect();
+    let mut cursor = 0usize;
+    let mut last_pos: Option<usize> = None;
+    for dt in &dst_tokens {
+        let mut found = None;
+        for (i, tt) in tr_tokens.iter().enumerate().skip(cursor) {
+            // token equality or attached clitic/ezafe (e.g. «زایرسِ» / «آکادمی‌ی»)
+            if tt == dt || (tt.contains(dt.as_str()) && dt.chars().count() >= 3) {
+                found = Some(i);
+                break;
+            }
+        }
+        let Some(pos) = found else {
+            return false;
+        };
+        if let Some(prev) = last_pos {
+            // allow at most 3 intervening words between consecutive glossary words
+            if pos.saturating_sub(prev) > 4 {
+                return false;
+            }
+        }
+        last_pos = Some(pos);
+        cursor = pos + 1;
+    }
+    true
+}
+
 /// Case-insensitive check that `term` appears in `hay`; ASCII edges respect word boundaries so
 /// "guard" does not match "guardian".
 fn contains_source_term(hay: &str, term: &str) -> bool {
@@ -214,7 +289,9 @@ pub fn check_bubbles_with(
                 if g_src.trim().chars().count() < 2 || g_dst.trim().is_empty() {
                     continue;
                 }
-                if contains_source_term(src, g_src) && !tr_loose.contains(&loose(g_dst)) {
+                if contains_source_term(src, g_src)
+                    && !glossary_target_present(&tr_loose, &loose(g_dst))
+                {
                     issues.push(QaIssue {
                         index: i,
                         kind: "glossary_missing".into(),
@@ -641,6 +718,49 @@ mod tests {
         assert!(check_bubbles(&speech, &cfg)
             .iter()
             .any(|i| i.kind == "untranslated"));
+    }
+
+    #[test]
+    fn glossary_target_allows_intervening_persian_modifiers() {
+        let mut cfg = Config::default();
+        cfg.style
+            .glossary
+            .insert("Xyrus Academy".into(), "آکادمی زایرس".into());
+        cfg.style
+            .glossary
+            .insert("Arthur Leywin".into(), "آرتور لیوین".into());
+        let ok = vec![bubble(
+            "CAN'T BELIEVE MY BOY IS ATTENDING THE FAMOUS XYRUS ACADEMY!",
+            "باورم نمی‌شه پسر من داره توی آکادمی معروف زایرس درس می‌خونه!",
+            "speech",
+        )];
+        assert!(
+            check_bubbles(&ok, &cfg).is_empty(),
+            "{:?}",
+            check_bubbles(&ok, &cfg)
+        );
+        let ok2 = vec![bubble(
+            "Arthur Leywin is here.",
+            "آرتورِ جوان لیوین اینجاست.",
+            "speech",
+        )];
+        assert!(check_bubbles(&ok2, &cfg).is_empty());
+        // missing target word is still reported
+        let bad = vec![bubble(
+            "I know Xyrus Academy.",
+            "من آکادمی جادویی را می‌شناسم.",
+            "speech",
+        )];
+        assert!(check_bubbles(&bad, &cfg)
+            .iter()
+            .any(|i| i.kind == "glossary_missing"));
+        // single-word targets stay strict
+        let mut cfg2 = Config::default();
+        cfg2.style.glossary.insert("aura".into(), "اورا".into());
+        let bad2 = vec![bubble("The aura is strong.", "انرژی درونی قویه.", "speech")];
+        assert!(check_bubbles(&bad2, &cfg2)
+            .iter()
+            .any(|i| i.kind == "glossary_missing"));
     }
 
     #[test]

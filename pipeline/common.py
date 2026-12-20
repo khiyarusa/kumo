@@ -457,4 +457,9 @@ def delegated_key(series: Series, key: str) -> bool:
         return n % 2 == 1
     if spec == 'even':
         return n % 2 == 0
+    m = re.fullmatch(r'mod(\d+)(?::(\d+))?', spec)
+    if m:
+        mod = int(m.group(1))
+        rem = int(m.group(2) or '0')
+        return mod > 0 and n % mod == rem
     return False

@@ -39,6 +39,8 @@ ENV = {}
 BASE_ENV = {}
 CHAPTERS: list[str] = []
 CLAIMS: dict[str, str] = {}
+RENDER_CLAIMS: set[str] = set()
+RENDER_WORKERS = 2
 BLOCKED: dict[str, dict] = {}
 STATE_LOCK = threading.Lock()
 SCHED_LOCK = threading.Lock()
@@ -505,29 +507,39 @@ def append_endpage(final: Path):
     os.replace(tmp, final)
 
 
-def renderer_loop():
-    if SERIES.kind == 'novel':
-        return
-    tag = 'R'
-    home = PATHS.data / 'kumo-render'
-    ensure_worker_home(home, reset=True)
-    env = kumo_env(home)
-    while not STOP.is_set():
-        with SCHED_LOCK:
-            blocked = set(BLOCKED)
-        cand = None
+def claim_render(wid: str) -> str | None:
+    with SCHED_LOCK:
+        blocked = set(BLOCKED)
+        pub = set(PUBLISHED)
         for key in CHAPTERS:
-            if key in PUBLISHED or key in blocked:
+            if key in pub or key in blocked or key in RENDER_CLAIMS:
                 continue
             kd = PATHS.kumo(key)
             if not translate_done(key) or (kd / 'qa_blocked.json').exists():
                 continue
-            # Delegated (odd) chapters are translated AND rendered on Moz. This host may still
-            # render an odd chapter that it translated locally before delegation was enabled.
             if render_done(key) and final_pdf(key).exists():
                 continue
-            cand = key
-            break
+            # Delegated chapters are translated AND rendered on Moz. This host may still render
+            # one that it translated locally before delegation (translate.done already exists).
+            RENDER_CLAIMS.add(key)
+            return key
+    return None
+
+
+def release_render(key: str):
+    with SCHED_LOCK:
+        RENDER_CLAIMS.discard(key)
+
+
+def renderer_worker(wid: int):
+    if SERIES.kind == 'novel':
+        return
+    tag = f'R{wid}'
+    home = PATHS.data / f'kumo-render{wid}'
+    ensure_worker_home(home, reset=True)
+    env = kumo_env(home)
+    while not STOP.is_set():
+        cand = claim_render(tag)
         if cand is None:
             time.sleep(2)
             continue
@@ -585,6 +597,7 @@ def renderer_loop():
                 traceback.print_exc()
                 time.sleep(10)
         finally:
+            release_render(cand)
             update_worker(tag, None, 'idle')
 
 
@@ -676,7 +689,7 @@ def parse_selection(spec: str, all_keys: list[str]) -> list[str]:
 
 
 def main():
-    global SERIES, PATHS, BIN, ENV, BASE_ENV, CHAPTERS, WORKERS, QUALITY, MIN_FONT_FLOOR, EXTERNAL_EXTRACT, NO_PUBLISH, MOCK, STATE
+    global SERIES, PATHS, BIN, ENV, BASE_ENV, CHAPTERS, WORKERS, QUALITY, MIN_FONT_FLOOR, EXTERNAL_EXTRACT, NO_PUBLISH, MOCK, STATE, RENDER_WORKERS
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--series', default=os.environ.get('KUMO_SERIES'))
     ap.add_argument('--chapters', default=os.environ.get('KUMO_CHAPTERS', 'all'), help='all | 1-259 | 1,2,175.10')
@@ -697,6 +710,7 @@ def main():
     ENV = load_env(PATHS.base)
     BASE_ENV = {**os.environ, **ENV, 'KUMO_BASE': str(PATHS.base), 'PYTHONUNBUFFERED': '1'}
     WORKERS = args.workers or int(SERIES.translation.get('workers', 6))
+    RENDER_WORKERS = max(1, int(os.environ.get('KUMO_RENDER_WORKERS') or SERIES.translation.get('render_workers', 2)))
     QUALITY = args.quality or str(SERIES.translation.get('quality', 'ultra'))
     MIN_FONT_FLOOR = float(SERIES.translation.get('min_font_floor', 9.0))
     EXTERNAL_EXTRACT = bool(args.external_extract)
@@ -765,7 +779,8 @@ def main():
     for i in range(1, WORKERS + 1):
         threads.append(threading.Thread(target=translate_worker, args=(i,), name=f'T{i}', daemon=True))
     if SERIES.kind == 'comic':
-        threads.append(threading.Thread(target=renderer_loop, name='R', daemon=True))
+        for i in range(1, RENDER_WORKERS + 1):
+            threads.append(threading.Thread(target=renderer_worker, args=(i,), name=f'R{i}', daemon=True))
     for t in threads:
         t.start()
     try:

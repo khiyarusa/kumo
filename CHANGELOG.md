@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.1 — 2026-12-20
+
+- **Smarter glossary QA matching**: multi-word Persian glossary targets now pass when a few natural modifier words appear between the target words (e.g. «آکادمی معروف زایرس» satisfies «آکادمی زایرس», «آرتورِ جوان لیوین» satisfies «آرتور لیوین») instead of falsely blocking chapters with `glossary_missing`. Single-word targets stay strict, missing target words still fail, and regression tests cover both cases.
+
+
 ## v0.8.0 — 2026-12-19
 
 - **Arbitrary-bubble cleaner hardening**: light bubbles no longer fall back to rectangular cleanup when glyph-core segmentation finds nothing (e.g. very low-contrast or outlined lettering); they always use the shape-agnostic paper-interior residual mask. Paper tolerance adapts across 58→175 RGB only when needed so irregular, tinted and gradient bubbles are cleaned cleanly without leaking outside their outline. New tests cover low-contrast text and a diamond-shaped bubble with coloured glow.

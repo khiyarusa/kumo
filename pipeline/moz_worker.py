@@ -178,7 +178,7 @@ def process_chapter(series, paths: Paths, key: str, env_all: dict, quality: str,
         ok = False
         for attempt in range(1, 7):
             log(tag, f'ch{key}: KUMO ultra translate-only (attempt {attempt})')
-            rc = run_cmd(translate_cmd, env, kd / 'translate.log', timeout=900)
+            rc = run_cmd(translate_cmd, env, kd / 'translate.log', timeout=1800)
             if rc == 0 and (out / 'kumo-report.json').exists():
                 ok = True
                 break

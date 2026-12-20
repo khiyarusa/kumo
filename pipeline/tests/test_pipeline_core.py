@@ -78,6 +78,12 @@ class AltSourceAndDelegationTests(unittest.TestCase):
         self.assertTrue(delegated_key(s, '1'))
         self.assertFalse(delegated_key(s, '2'))
         self.assertTrue(delegated_key(s, '175.10'))
+        s.data['delegation'] = 'mod8:0'
+        self.assertTrue(delegated_key(s, '8'))
+        self.assertTrue(delegated_key(s, '16'))
+        self.assertTrue(delegated_key(s, '176.5'))
+        self.assertFalse(delegated_key(s, '175.10'))
+        self.assertFalse(delegated_key(s, '7'))
         s.data['delegation'] = 'none'
         self.assertFalse(delegated_key(s, '3'))
 
