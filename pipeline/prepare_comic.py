@@ -16,8 +16,6 @@ import shutil
 import sys
 from pathlib import Path
 
-from PIL import Image
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import Paths, load_env, load_series, log, now_iso, read_json, write_json_atomic
 from filters import box_of, clean_text, combine_text, is_system_item, overlap_ratio, should_skip
@@ -136,6 +134,7 @@ def bbox_norm(box: list[float], w: float, h: float) -> list[float] | None:
 
 
 def prepare_full(series, paths: Paths, key: str, data: dict, inp: Path, kd: Path) -> tuple[int, int, list[dict]]:
+    from PIL import Image
     images = []
     bubbles_total = 0
     dims_out = []
@@ -240,6 +239,7 @@ def cluster_band_items(items: list[dict]) -> list[dict]:
 
 
 def prepare_slices(series, paths: Paths, key: str, data: dict, inp: Path, kd: Path) -> tuple[int, int, dict]:
+    from PIL import Image
     ocr_slices = data['ocr']
     n = len(ocr_slices)
     sm = data.get('slices_meta') or {}
