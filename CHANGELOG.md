@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.9.2 — 2026-12-20
+
+- **Glossary QA accepts natural Persian inflection**: plural/singular stems (e.g. source «Jujutsu Sorcerers» ↔ «غیرجادوگر جوجوتسو», «Lances» ↔ «لنس»), attached prefixes, and optional ezafe/plural markers (`ی`, `ها`, `های`) now satisfy the glossary target while genuinely missing terms still fail. Fixes false `glossary_missing` QA blocks on JJK/CSM chapters. Regression test added.
+
 ## v0.9.1 — 2026-12-20
 
 - **Direct source downloads independent of the KURU proxy (`pipeline/source_direct.py`)**: MangaPill series (`source: "mangapill"`, e.g. JJK `2085/jujutsu-kaisen`, Chainsaw Man `723/chainsaw-man`) now fetch chapter lists, page lists and CDN images directly; with `KUMO_OCR_BACKEND=vlm` extraction needs no KURU login/proxy at all (`KUMO_DIRECT_DOWNLOAD=0` restores KURU). Works from the offload helpers as well as the main host.

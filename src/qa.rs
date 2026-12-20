@@ -81,9 +81,56 @@ fn loose(s: &str) -> String {
     collapse_ws(&cleaned.replace('\u{200c}', " ")).to_lowercase()
 }
 
-/// True when a multi-word glossary target appears in the translation allowing a few intervening
-/// words (Persian often inserts adjectives/ezafe inside names, e.g. «آکادمی معروف زایرس» still
-/// uses the glossary term «آکادمی زایرس»). Single-word targets must still appear verbatim.
+/// Strip common Persian plural suffixes so plural/singular wording variants of a glossary term
+/// still satisfy each other (e.g. «جادوگران» ↔ «غیرجادوگر», «لنس‌ها» ↔ «لنس»).
+fn fa_stem(t: &str) -> &str {
+    for suf in ["هایی", "های", "ها", "ان"] {
+        if let Some(stem) = t.strip_suffix(suf) {
+            if stem.chars().count() >= 3 {
+                return stem;
+            }
+        }
+    }
+    t
+}
+
+/// Persian tokens that only mark plural/ezafe and may be omitted or expressed differently.
+fn fa_optional_marker(t: &str) -> bool {
+    matches!(
+        t,
+        "ی" | "یِ" | "ها" | "های" | "هایی" | "هایم" | "هایت" | "هایش"
+    )
+}
+
+/// Match one glossary target token against a translation token, tolerating attached Persian
+/// prefixes/suffixes (e.g. «غیرجادوگر» contains «جادوگر») and plural/singular stems.
+fn fa_token_match(tt: &str, dt: &str) -> bool {
+    if tt == dt {
+        return true;
+    }
+    let dt_len = dt.chars().count();
+    if dt_len >= 3 && tt.contains(dt) {
+        return true;
+    }
+    let st = fa_stem(dt);
+    if st != dt && st.chars().count() >= 3 && (tt == st || tt.contains(st)) {
+        return true;
+    }
+    let stt = fa_stem(tt);
+    if stt != tt {
+        if dt_len >= 3 && (dt == stt || dt.contains(stt) || stt.contains(dt)) {
+            return true;
+        }
+        if stt == st && st.chars().count() >= 3 {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when a glossary target appears in the translation allowing a few intervening words
+/// (Persian often inserts adjectives/ezafe inside names, e.g. «آکادمی معروف زایرس» still uses the
+/// glossary term «آکادمی زایرس»), plural/singular stem variants, and optional ezafe/plural markers.
 fn glossary_target_present(tr_loose: &str, dst_loose: &str) -> bool {
     if tr_loose.contains(dst_loose) {
         return true;
@@ -126,22 +173,25 @@ fn glossary_target_present(tr_loose: &str, dst_loose: &str) -> bool {
         .map(trim_token)
         .filter(|t| !t.is_empty())
         .collect();
-    if dst_tokens.len() < 2 {
+    if dst_tokens.is_empty() {
         return false;
     }
     let tr_tokens: Vec<String> = tr_loose.split_whitespace().map(trim_token).collect();
     let mut cursor = 0usize;
     let mut last_pos: Option<usize> = None;
+    let mut matched = 0usize;
     for dt in &dst_tokens {
         let mut found = None;
         for (i, tt) in tr_tokens.iter().enumerate().skip(cursor) {
-            // token equality or attached clitic/ezafe (e.g. «زایرسِ» / «آکادمی‌ی»)
-            if tt == dt || (tt.contains(dt.as_str()) && dt.chars().count() >= 3) {
+            if fa_token_match(tt, dt) {
                 found = Some(i);
                 break;
             }
         }
         let Some(pos) = found else {
+            if fa_optional_marker(dt) {
+                continue;
+            }
             return false;
         };
         if let Some(prev) = last_pos {
@@ -150,10 +200,11 @@ fn glossary_target_present(tr_loose: &str, dst_loose: &str) -> bool {
                 return false;
             }
         }
+        matched += 1;
         last_pos = Some(pos);
         cursor = pos + 1;
     }
-    true
+    matched > 0
 }
 
 /// Persian cardinal/ordinal words for small numbers, so "2ND DIVISION" -> «لشکر دوم»
@@ -862,6 +913,46 @@ mod tests {
             "speech",
         )];
         assert!(check_bubbles(&b2, &cfg)
+            .iter()
+            .any(|i| i.kind == "glossary_missing"));
+    }
+
+    #[test]
+    fn glossary_target_accepts_persian_plural_and_ezafe_variants() {
+        let mut cfg = Config::default();
+        cfg.style
+            .glossary
+            .insert("Jujutsu Sorcerers".into(), "جادوگران جوجوتسو".into());
+        cfg.style
+            .glossary
+            .insert("Special Grade".into(), "درجه‌ی ویژه".into());
+        let ok = vec![bubble(
+            "AN UNNAMED APPARITION WAS WITNESSED BY MULTIPLE NON-JUJUTSU SORCERERS.",
+            "یک تجسم بی‌نام توسط چندین غیرجادوگر جوجوتسو دیده شد.",
+            "narration",
+        )];
+        assert!(
+            check_bubbles(&ok, &cfg).is_empty(),
+            "{:?}",
+            check_bubbles(&ok, &cfg)
+        );
+        let ok2 = vec![bubble(
+            "A SPECIAL GRADE SPIRIT APPEARED.",
+            "یک روح درجه ویژه ظاهر شد.",
+            "narration",
+        )];
+        assert!(
+            check_bubbles(&ok2, &cfg).is_empty(),
+            "{:?}",
+            check_bubbles(&ok2, &cfg)
+        );
+        // a genuinely missing glossary term is still reported
+        let bad = vec![bubble(
+            "MULTIPLE NON-JUJUTSU SORCERERS SAW IT.",
+            "چندین نفر آن را دیدند.",
+            "narration",
+        )];
+        assert!(check_bubbles(&bad, &cfg)
             .iter()
             .any(|i| i.kind == "glossary_missing"));
     }
