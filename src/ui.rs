@@ -646,6 +646,7 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
             200,
             &json!({
                 "ok": true, "version": env!("CARGO_PKG_VERSION"),
+                "platform": std::env::consts::OS,
                 "language": cfg.language, "target_language": cfg.target_language,
                 "base_url": cfg.ai.base_url, "model": cfg.ai.model, "vision_model": cfg.ai.vision_model,
                 "has_key": !cfg.ai.api_key.trim().is_empty(),
@@ -1502,8 +1503,65 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
     respond_json(request, 404, &json!({"ok": false, "error": "not found"}));
 }
 
-/// Open `url` in the default browser without blocking KUMO (best effort, all platforms).
+/// On Windows, prefer a clean chromeless app window through Edge or Chrome (`--app=`) so the
+/// dashboard feels like a native desktop studio; falls back to the default browser otherwise.
+#[cfg(target_os = "windows")]
+fn try_open_studio_window(url: &str) -> bool {
+    if std::env::var("KUMO_BROWSER")
+        .map(|v| v.eq_ignore_ascii_case("default"))
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for var in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
+        if let Ok(base) = std::env::var(var) {
+            let b = PathBuf::from(base);
+            candidates.push(
+                b.join("Microsoft")
+                    .join("Edge")
+                    .join("Application")
+                    .join("msedge.exe"),
+            );
+            candidates.push(
+                b.join("Google")
+                    .join("Chrome")
+                    .join("Application")
+                    .join("chrome.exe"),
+            );
+        }
+    }
+    for exe in candidates {
+        if !exe.is_file() {
+            continue;
+        }
+        let spawned = Command::new(&exe)
+            .arg(format!("--app={url}"))
+            .arg("--window-size=1440,940")
+            .arg("--no-first-run")
+            .arg("--disable-features=Translate")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if spawned.is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+fn try_open_studio_window(_url: &str) -> bool {
+    false
+}
+
+/// Open `url` in a clean studio window (Windows Edge/Chrome app mode when available) or the
+/// default browser without blocking KUMO (best effort, all platforms).
 pub fn open_in_browser(url: &str) {
+    if try_open_studio_window(url) {
+        return;
+    }
     let spawned = if cfg!(target_os = "windows") {
         Command::new("cmd")
             .args(["/C", "start", "", url])

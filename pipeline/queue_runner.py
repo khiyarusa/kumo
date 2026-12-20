@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Automatic series queue orchestrator for catcher-proud.
+"""Automatic series queue orchestrator for main host.
 
 Watches `pipeline/queue.json` and starts the next series' services as soon as the current one
 finishes publishing every chapter (state.json status == finished). For each series it starts:
 
   * systemd --user unit  kumo-<series>.service        (pipeline runner)
-  * systemd --user unit  kumo-<series>-pull.service   (app-01 prepared-chapter puller)
-  * app-01 user unit     kumo-offload-<series>.service (ascending OCR offload worker)
+  * systemd --user unit  kumo-<series>-pull.service   (offload helper prepared-chapter puller)
+  * offload helper user unit     kumo-offload-<series>.service (ascending OCR offload worker)
 
-The Moz helper server follows the same queue order on its own (moz_worker.py extracts from the
-end and translates odd chapters), so no inbound connection to Moz is needed.
+The helper server follows the same queue order on its own (helper_worker.py extracts from the
+end and translates odd chapters), so no inbound connection to a helper host is needed.
 """
 from __future__ import annotations
 
@@ -28,9 +28,7 @@ from common import Paths, load_series, log, now_iso, read_json, write_json_atomi
 BASE = Path(os.environ.get('KUMO_BASE') or Path(__file__).resolve().parent.parent).resolve()
 QUEUE_FILE = BASE / 'pipeline' / 'queue.json'
 QSTATE = BASE / 'data' / 'queue.json'
-APP01 = os.environ.get('KUMO_APP01_SSH',
-                       'ssh -i /home/ubuntu/.ssh/kumo_app01 -o BatchMode=yes -o StrictHostKeyChecking=accept-new '
-                       '-o ConnectTimeout=12 ubuntu@77.112.69.82')
+OFFLOAD_SSH = os.environ.get('KUMO_HELPER_SSH', '').strip()
 
 
 def load_queue() -> list[str]:
@@ -56,15 +54,18 @@ def series_state(sid: str) -> dict:
     return read_json(BASE / 'data' / sid / 'state.json', {}) or {}
 
 
-def app01_restart_offload(sid: str) -> bool:
+def restart_offload(sid: str) -> bool:
+    if not OFFLOAD_SSH:
+        log('Q', f'{sid}: KUMO_HELPER_SSH not configured — skipping remote offload worker start')
+        return False
     unit = f'kumo-offload-{sid}.service'
     cmd = (f'export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user restart {unit} 2>&1 || '
            f'systemctl --user start {unit} 2>&1')
-    rc, out = sh(f'{APP01} {json.dumps(cmd)}', timeout=40)
+    rc, out = sh(f'{OFFLOAD_SSH} {json.dumps(cmd)}', timeout=40)
     if rc != 0 or 'Failed' in out or 'not found' in out.lower():
-        log('Q', f'{sid}: app-01 offload start failed: {out.strip()[:200]}')
+        log('Q', f'{sid}: offload helper start failed: {out.strip()[:200]}')
         return False
-    log('Q', f'{sid}: app-01 offload unit started ({unit})')
+    log('Q', f'{sid}: offload helper unit started ({unit})')
     return True
 
 
@@ -85,7 +86,7 @@ def start_series(sid: str) -> bool:
             ok = False
         else:
             log('Q', f'{sid}: started {unit}')
-    app01_restart_offload(sid)
+    restart_offload(sid)
     return ok
 
 

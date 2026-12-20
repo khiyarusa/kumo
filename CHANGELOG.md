@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.9.0 — 2026-12-20
+
+- **KUMO Studio dashboard v4 (major UI redesign, English + فارسی RTL)**:
+  - New application shell with a polished sidebar navigation (Workspace / Library / System), sticky glass top bar, refined stat cards, SVG icon system and consistent spacing/typography across every card.
+  - **Midnight & Paper themes**: instant dark/light toggle persisted in the browser (`?theme=light` and `?lang=fa` URL overrides too), carefully tuned contrast in both themes.
+  - **Lightbox previews** for rendered pages (click any thumbnail), **Ctrl/Cmd+Enter** shortcuts to start manga/novel jobs, active-section navigation, neutral cross-platform path hints, platform badge (Windows/Linux/macOS) in the sidebar.
+  - New KUMO brand mark + favicon, icon set and refreshed documentation screenshots.
+- **Windows release brought to parity and beyond**:
+  - `kumo studio` on Windows now opens the dashboard in a clean **native-style app window** through Microsoft Edge / Google Chrome `--app` mode (falls back to the default browser, or set `KUMO_BROWSER=default`).
+  - Classic `cmd.exe` / PowerShell consoles get **UTF-8 output (code page 65001)** and **ANSI virtual-terminal colours**, so Persian text, emoji and the interactive TUI look right even when double-clicking `kumo.exe`.
+  - The KUMO icon is embedded into `kumo.exe` (via a small Windows SDK resource step in `build.rs`) and shipped as `kumo.ico`; the PowerShell installer downloads it and assigns it to the Start Menu and Desktop shortcuts.
+  - Release CI now runs an offline `kumo demo` smoke test on Windows (same as Linux) and attaches the icon asset; Windows installer supports `KUMO_REPO` / `KUMO_INSTALL_DIR` overrides.
+- **Privacy cleanup for sharing**: removed personal channel/creator defaults and all private server hosts, IPs, usernames and SSH defaults from the production pipeline scripts/docs; helper sync is configured through `KUMO_MAIN_HOST` / `KUMO_MAIN_KEY` / `KUMO_MAIN_BASE` / `KUMO_OFFLOAD_HOST` / `KUMO_HELPER_SSH`. End-page handles are omitted unless configured; renamed helper modules (`helper_sync.py`, `helper_worker.py`, `pull_worker.py`).
+
+
 ## v0.8.7 — 2026-12-20
 
 - **Number QA accepts Persian number words**: small source numbers may be rendered as natural Persian cardinals/ordinals («2ND DIVISION» → «لشکر دوم»، «3» → «سه») without triggering a false `numbers_missing`; digits remain accepted and genuinely dropped numbers still fail. Adds regression test; 59 Rust tests pass.
@@ -46,7 +61,7 @@
 ## v0.7.2 — 2026-12-19
 
 - **Smarter shout classification**: long all-caps narration/caption boxes that merely quote an exclamation (e.g. `…WOULD EXCLAIM, "I SAW THE LIGHT!"…`) are no longer styled as short shout display lettering (which shrank long captions into tiny red text). Shouts remain short punchy lines; shout/profane bubbles allow up to 6 lines instead of 4.
-- **Multi-series production pipeline**: added generalized `pipeline/` (comic/manga/manhwa + novel adapters, per-series config, stitched slice OCR with overlapping-band voting, publisher/D1/archive support, bounded app-01 offload worker) and the TBATE series assets.
+- **Multi-series production pipeline**: added generalized `pipeline/` (comic/manga/manhwa + novel adapters, per-series config, stitched slice OCR with overlapping-band voting, publisher/D1/archive support, bounded offload helper worker) and the TBATE series assets.
 
 
 ## v0.7.1 — 2026-12-19

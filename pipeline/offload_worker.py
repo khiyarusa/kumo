@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Bounded offload worker: extract + prepare comic chapters on a helper server (e.g. app-01 or Moz).
+"""Bounded offload worker: extract + prepare comic chapters on a helper server (e.g. helper A or helper).
 
-Runs outside the main pipeline host; results are pulled by pipeline/app01_pull.py into the
+Runs outside the main pipeline host; results are pulled by pipeline/pull_worker.py into the
 main host's per-series work tree. Designed to run under a strict systemd cgroup RAM cap.
 
-With `--sync-catcher` (used on Moz) the worker pushes each prepared chapter directly to
-catcher-proud via SSH/tar (pipeline/moz_sync.py) and cleans up local copies; `--reverse`
+With `--push-main` (used on a helper host) the worker pushes each prepared chapter directly to
+main host via SSH/tar (pipeline/helper_sync.py) and cleans up local copies; `--reverse`
 walks chapters from the end of the series so two helpers can meet in the middle.
 """
 from __future__ import annotations
@@ -49,17 +49,17 @@ def main():
     ap.add_argument('--workers', type=int, default=int(os.environ.get('OFFLOAD_CHAPTER_WORKERS', '2')))
     ap.add_argument('--page-concurrency', type=int, default=int(os.environ.get('OFFLOAD_PAGE_CONCURRENCY', '2')))
     ap.add_argument('--reverse', action='store_true', help='process chapters from the end of the series')
-    ap.add_argument('--sync-catcher', action='store_true',
-                    help='push prepared chapters directly to catcher-proud and clean up local copies')
+    ap.add_argument('--push-main', action='store_true',
+                    help='push prepared chapters directly to main host and clean up local copies')
     ap.add_argument('--keep-local', action='store_true', help='keep pushed chapter dirs on this host')
     args = ap.parse_args()
     series = load_series(args.series)
     if series.kind != 'comic':
         raise SystemExit('offload worker currently supports comic-kind series')
-    moz_sync = None
-    if args.sync_catcher:
-        import moz_sync as _ms
-        moz_sync = _ms
+    helper_sync = None
+    if args.push_main:
+        import helper_sync as _ms
+        helper_sync = _ms
     paths = Paths(series)
     work_root = paths.work
     done_dir = work_root / 'done'
@@ -87,8 +87,8 @@ def main():
     if args.reverse:
         targets = list(reversed(targets))
     remote_existing: set[str] = set()
-    if moz_sync is not None:
-        remote_existing = moz_sync.remote_existing_keys(series.id)
+    if helper_sync is not None:
+        remote_existing = helper_sync.remote_existing_keys(series.id)
         targets = [k for k in targets if k not in remote_existing]
     queue = [k for k in targets
              if not (done_dir / f'ch{k}.ok').exists() and k not in remote_existing]
@@ -96,7 +96,7 @@ def main():
     qlock = threading.Lock()
     log('W', f'offload start — series={series.id}, targets={len(targets)}, pending={len(queue)}, '
              f'chapter_workers={args.workers}, page_concurrency={args.page_concurrency}, '
-             f'reverse={args.reverse}, sync_catcher={args.sync_catcher}, already_remote={len(remote_existing)}')
+             f'reverse={args.reverse}, push_main={args.push_main}, already_remote={len(remote_existing)}')
 
     def run_chapter(key: str) -> dict | None:
         work = paths.ch(key)
@@ -110,8 +110,8 @@ def main():
         with open(logp, 'a', encoding='utf-8') as lf:
             lf.write(f'\n=== offload {now_iso()} ===\n')
             lf.flush()
-            if moz_sync is not None and moz_sync.remote_chapter_exists(series.id, key):
-                log('W', f'ch{key}: already on catcher-proud — skip')
+            if helper_sync is not None and helper_sync.remote_chapter_exists(series.id, key):
+                log('W', f'ch{key}: already on main host — skip')
                 return {'skipped': True, 'chapter': key}
             if not ((work / 'extract.ok').exists() and (work / 'extract.json').exists()):
                 log('W', f'ch{key}: extracting')
@@ -136,12 +136,12 @@ def main():
     def finish_chapter(key: str, meta: dict, ok: bool):
         if not ok:
             return
-        if moz_sync is not None:
+        if helper_sync is not None:
             if not meta.get('skipped'):
                 pushed = False
                 for attempt in range(1, 4):
                     try:
-                        if moz_sync.push_extracted(series.id, key, paths.mytrans):
+                        if helper_sync.push_extracted(series.id, key, paths.mytrans):
                             pushed = True
                             break
                     except Exception as e:  # noqa: BLE001
@@ -150,11 +150,11 @@ def main():
                 if not pushed:
                     log('W', f'ch{key}: PUSH FAILED — leaving local copy for retry')
                     return
-                log('W', f'ch{key}: PUSHED to catcher-proud ({meta.get("pages")} pages / {meta.get("bubbles")} bubbles)')
+                log('W', f'ch{key}: PUSHED to main host ({meta.get("pages")} pages / {meta.get("bubbles")} bubbles)')
                 if not args.keep_local:
                     shutil.rmtree(paths.ch(key), ignore_errors=True)
         marker = done_dir / f'ch{key}.ok'
-        write_json_atomic(marker, {**meta, 'pushed': bool(moz_sync is not None)})
+        write_json_atomic(marker, {**meta, 'pushed': bool(helper_sync is not None)})
         log('W', f'ch{key}: DONE pages={meta.get("pages")} bubbles={meta.get("bubbles")} mode={meta.get("mode")}')
 
     def worker(wid: int):

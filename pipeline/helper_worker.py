@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Moz helper-server worker: bounded extraction offload + delegated translation/render.
+"""helper-server worker: bounded extraction offload + delegated translation/render.
 
-Runs on Moz (`doppel@apricot`) under strict systemd user cgroup caps. It has two roles:
+Runs on a helper host (`helper user@helper-host`) under strict systemd user cgroup caps. It has two roles:
 
   extract   — walks the active series from the END, extracts+prepares chapters not yet on
-              catcher-proud, pushes prepared input via SSH/tar, and switches to the next queued
+              main host, pushes prepared input via SSH/tar, and switches to the next queued
               series once the current one finishes publishing.
-  translate — claims delegated (odd) prepared chapters on catcher-proud, pulls them, translates
-              with the Moz OpenCode tokenrouter key (never printed/committed), runs QA, renders
+  translate — claims delegated (odd) prepared chapters on main host, pulls them, translates
+              with the helper OpenCode tokenrouter key (never printed/committed), runs QA, renders
               the PDF, appends the KUMO end page and pushes the finished chapter back atomically
               (render.done written last). Switches to the next queued series automatically.
 
-Both roles read their queue from pipeline/queue.json (same order as catcher-proud orchestrator).
+Both roles read their queue from pipeline/queue.json (same order as main host orchestrator).
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ os.environ.setdefault('KUMO_BASE', str(BASE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (Paths, delegated_key, key_sort_tuple, load_env, load_series, log, now_iso,
                     patch_toml_section, read_json, write_json_atomic)
-import moz_sync
+import helper_sync
 
 DEFAULT_LLM_BASE = 'https://api.tokenrouter.com/v1'
 DEFAULT_LLM_MODEL = 'deepseek/deepseek-v4.1-flash-1214-free'
@@ -49,8 +49,8 @@ def load_queue() -> list[str]:
         return []
 
 
-def moz_llm_env() -> dict:
-    """Read Moz's own OpenCode tokenrouter key from local config (never logged)."""
+def helper_llm_env() -> dict:
+    """Read the helper's own OpenCode tokenrouter key from local config (never logged)."""
     key = ''
     base = DEFAULT_LLM_BASE
     model = DEFAULT_LLM_MODEL
@@ -70,7 +70,7 @@ def moz_llm_env() -> dict:
         base = env.get('LLM_BASE_URL', base).rstrip('/') or base
         model = env.get('LLM_MODEL', model) or model
     if not key:
-        raise RuntimeError('no tokenrouter API key available on Moz')
+        raise RuntimeError('no tokenrouter API key available on a helper host')
     return {'KUMO_API_KEY': key, 'KUMO_BASE_URL': base, 'KUMO_MODEL': model}
 
 
@@ -91,7 +91,7 @@ def ensure_series_home(series, paths: Paths):
         patch_toml_section(cfg, 'render', render_opts)
     tm = home / 'tm.json'
     if not tm.exists():
-        if not moz_sync.pull_tm(series.id, tm):
+        if not helper_sync.pull_tm(series.id, tm):
             tm.write_text('[]\n')
     return home
 
@@ -156,7 +156,7 @@ def process_chapter(series, paths: Paths, key: str, env_all: dict, quality: str,
     kd = paths.kumo(key)
     inp = paths.inp(key)
     out = paths.out(key)
-    if not moz_sync.pull_prepared(series.id, key, paths.mytrans):
+    if not helper_sync.pull_prepared(series.id, key, paths.mytrans):
         log(tag, f'ch{key}: pull_prepared failed')
         return False
     if not (inp.exists() and (kd / 'prepare.ok').exists()):
@@ -166,7 +166,7 @@ def process_chapter(series, paths: Paths, key: str, env_all: dict, quality: str,
     env = {**env_all, 'KUMO_BASE': str(BASE), 'KUMO_HOME': str(home), 'PYTHONUNBUFFERED': '1'}
     bin_path = BASE / 'bin' / 'kumo'
     meta_prep = read_json(kd / 'prepare.json', {}) or {}
-    log(tag, f'ch{key}: Moz translate start ({meta_prep.get("pages")} pages / {meta_prep.get("bubbles")} bubbles, quality {quality})')
+    log(tag, f'ch{key}: helper translate start ({meta_prep.get("pages")} pages / {meta_prep.get("bubbles")} bubbles, quality {quality})')
 
     translate_cmd = [str(bin_path), '--lang', 'en', 'translate', str(inp), '-o', str(out),
                      '--quality', quality, '--formats', 'pdf', '--translate-only',
@@ -187,8 +187,8 @@ def process_chapter(series, paths: Paths, key: str, env_all: dict, quality: str,
                 log(tag, f'  | {ln[:180]}')
             time.sleep(min(120, 15 * attempt))
         if not ok:
-            moz_sync.push_marker(series.id, key, 'translate_blocked.json',
-                                 {'chapter': key, 'at': now_iso(), 'error': 'translate failed permanently', 'worker': 'moz'})
+            helper_sync.push_marker(series.id, key, 'translate_blocked.json',
+                                 {'chapter': key, 'at': now_iso(), 'error': 'translate failed permanently', 'worker': 'helper'})
             log(tag, f'ch{key}: translate failed permanently — marked blocked')
             return False
         rep = read_json(out / 'kumo-report.json', {}) or {}
@@ -206,9 +206,9 @@ def process_chapter(series, paths: Paths, key: str, env_all: dict, quality: str,
             time.sleep(4)
             continue
         blocker = {'chapter': key, 'at': now_iso(), 'issues': counts,
-                   'details': qa_report.get('details', [])[:40], 'worker': 'moz'}
+                   'details': qa_report.get('details', [])[:40], 'worker': 'helper'}
         write_json_atomic(kd / 'qa_blocked.json', blocker)
-        moz_sync.push_marker(series.id, key, 'qa_blocked.json', blocker)
+        helper_sync.push_marker(series.id, key, 'qa_blocked.json', blocker)
         log(tag, f'ch{key}: BLOCKED on QA {blocking} — marked blocked for review')
         return False
 
@@ -216,7 +216,7 @@ def process_chapter(series, paths: Paths, key: str, env_all: dict, quality: str,
              f'{rep.get("tm_hits")} TM hits, quality {rep.get("quality_mode")}, QA left {rep.get("qa_remaining")}')
     info = {**{k: rep.get(k) for k in ('pages', 'bubbles', 'translated', 'tm_hits', 'min_font',
                                        'shortened', 'quality_mode', 'qa_remaining', 'duration_secs')},
-            'at': now_iso(), 'qa_issues': qa_report.get('issues'), 'worker': 'moz'}
+            'at': now_iso(), 'qa_issues': qa_report.get('issues'), 'worker': 'helper'}
     write_json_atomic(kd / 'translate.done', info)
 
     render_cmd = [str(bin_path), '--lang', 'en', 'translate', str(inp), '-o', str(out),
@@ -236,8 +236,8 @@ def process_chapter(series, paths: Paths, key: str, env_all: dict, quality: str,
             log(tag, f'  | {ln[:180]}')
         time.sleep(10 * attempt)
     if not ok:
-        moz_sync.push_marker(series.id, key, 'render_blocked.json',
-                             {'chapter': key, 'at': now_iso(), 'error': 'render failed permanently', 'worker': 'moz'})
+        helper_sync.push_marker(series.id, key, 'render_blocked.json',
+                             {'chapter': key, 'at': now_iso(), 'error': 'render failed permanently', 'worker': 'helper'})
         log(tag, f'ch{key}: render failed permanently — marked blocked')
         return False
     rep2 = read_json(out / 'kumo-report.json', {}) or {}
@@ -249,9 +249,9 @@ def process_chapter(series, paths: Paths, key: str, env_all: dict, quality: str,
     if qa_bad or min_font < min_font_floor:
         meta = {'at': now_iso(), 'min_font': min_font, 'qa_remaining': qa_rem,
                 'qa_blocking': blocking_qa, 'shortened': rep2.get('shortened'), 'bubbles': rep2.get('bubbles'),
-                'worker': 'moz'}
+                'worker': 'helper'}
         write_json_atomic(kd / 'render_blocked.json', meta)
-        moz_sync.push_marker(series.id, key, 'render_blocked.json', meta)
+        helper_sync.push_marker(series.id, key, 'render_blocked.json', meta)
         log(tag, f'ch{key}: BLOCKED at render {meta}')
         return False
     final = paths.final_pdf(key)
@@ -260,11 +260,11 @@ def process_chapter(series, paths: Paths, key: str, env_all: dict, quality: str,
     append_endpage(final, BASE)
     meta = {'at': now_iso(), 'pdf': str(final), 'size': final.stat().st_size, 'pages': rep2.get('pages'),
             'min_font': min_font, 'shortened': rep2.get('shortened'), 'qa_remaining': qa_rem,
-            'bubbles': rep2.get('bubbles'), 'worker': 'moz'}
+            'bubbles': rep2.get('bubbles'), 'worker': 'helper'}
     write_json_atomic(kd / 'render.done', meta)
     pushed = False
     for attempt in range(1, 4):
-        if moz_sync.push_translated(series.id, key, ch, final.name, meta):
+        if helper_sync.push_translated(series.id, key, ch, final.name, meta):
             pushed = True
             break
         log(tag, f'ch{key}: push_translated attempt {attempt} failed')
@@ -273,7 +273,7 @@ def process_chapter(series, paths: Paths, key: str, env_all: dict, quality: str,
         log(tag, f'ch{key}: PUSH FAILED — keeping local output for a later retry')
         return False
     log(tag, f'ch{key}: DONE & PUSHED — {final.name} ({final.stat().st_size} bytes, min font {min_font:.2f}px)')
-    if not os.environ.get('KUMO_MOZ_KEEP_LOCAL'):
+    if not os.environ.get('KUMO_HELPER_KEEP_LOCAL'):
         shutil.rmtree(ch, ignore_errors=True)
     return True
 
@@ -289,7 +289,7 @@ def active_series(queue: list[str], max_age: float = 8.0) -> str | None:
             return _active_cache['sid']
     sid = None
     for cand in queue:
-        st = moz_sync.remote_state(cand)
+        st = helper_sync.remote_state(cand)
         if st.get('status') == 'finished':
             continue
         sid = cand
@@ -323,8 +323,8 @@ def worker_home(series, paths: Paths, slot: int) -> Path:
 
 
 def role_translate(queue: list[str], quality_default: str, once: bool = False):
-    env_all = {**os.environ, **load_env(BASE), **moz_llm_env()}
-    nworkers = 1 if once else max(1, int(os.environ.get('MOZ_TRANSLATE_WORKERS', '3')))
+    env_all = {**os.environ, **load_env(BASE), **helper_llm_env()}
+    nworkers = 1 if once else max(1, int(os.environ.get('HELPER_TRANSLATE_WORKERS', '3')))
     master_ready: set[str] = set()
     master_lock = threading.Lock()
 
@@ -350,11 +350,11 @@ def role_translate(queue: list[str], quality_default: str, once: bool = False):
                 paths = master_paths(series)
                 quality = str(series.translation.get('quality') or quality_default)
                 floor = float(series.translation.get('min_font_floor', 9.0))
-                cands = [k for k in moz_sync.remote_candidates(sid) if delegated_key(series, k)]
+                cands = [k for k in helper_sync.remote_candidates(sid) if delegated_key(series, k)]
                 cands.sort(key=key_sort_tuple)
                 key = None
                 for c in cands:
-                    if moz_sync.claim(sid, c):
+                    if helper_sync.claim(sid, c):
                         key = c
                         break
                 if key is None:
@@ -364,10 +364,10 @@ def role_translate(queue: list[str], quality_default: str, once: bool = False):
                     continue
                 try:
                     home = worker_home(series, paths, slot)
-                    log('M', f'ch{key}: slot {slot} claimed for Moz translate+render')
+                    log('M', f'ch{key}: slot {slot} claimed for helper translate+render')
                     process_chapter(series, paths, key, env_all, quality, floor, home=home)
                 finally:
-                    moz_sync.release_claim(sid, key)
+                    helper_sync.release_claim(sid, key)
                 if once:
                     return
             except Exception as e:  # noqa: BLE001
@@ -387,8 +387,8 @@ def role_translate(queue: list[str], quality_default: str, once: bool = False):
 
 
 def role_extract(queue: list[str], once: bool = False):
-    page_conc = int(os.environ.get('MOZ_PAGE_CONCURRENCY', '2'))
-    nworkers = int(os.environ.get('MOZ_EXTRACT_WORKERS', '2'))
+    page_conc = int(os.environ.get('HELPER_PAGE_CONCURRENCY', '2'))
+    nworkers = int(os.environ.get('HELPER_EXTRACT_WORKERS', '2'))
     script = Path(__file__).resolve().parent / 'offload_worker.py'
     while True:
         sid = active_series(queue)
@@ -397,20 +397,20 @@ def role_extract(queue: list[str], once: bool = False):
             time.sleep(60)
             continue
         try:
-            log('M', f'extract: active series {sid} — running descending sync-catcher offload')
+            log('M', f'extract: active series {sid} — running descending push-main offload')
             env = {**os.environ, 'KUMO_BASE': str(BASE), 'PYTHONUNBUFFERED': '1'}
             rc = subprocess.run([sys.executable, '-u', str(script), '--series', sid, '--reverse',
-                                 '--sync-catcher', '--workers', str(nworkers), '--page-concurrency', str(page_conc)],
+                                 '--push-main', '--workers', str(nworkers), '--page-concurrency', str(page_conc)],
                                 env=env, cwd=str(BASE)).returncode
             log('M', f'extract: offload {sid} exited rc={rc}')
             if once:
                 return
             cache = read_json(BASE / 'data' / sid / 'chapters.json', {}) or {}
             keys = [c['key'] for c in (cache.get('chapters') or [])]
-            existing = moz_sync.remote_existing_keys(sid)
+            existing = helper_sync.remote_existing_keys(sid)
             if keys and set(keys) <= existing:
-                log('M', f'extract: {sid}: all {len(keys)} chapters present on catcher-proud — waiting for finish')
-                while moz_sync.remote_state(sid).get('status') != 'finished':
+                log('M', f'extract: {sid}: all {len(keys)} chapters present on main host — waiting for finish')
+                while helper_sync.remote_state(sid).get('status') != 'finished':
                     time.sleep(30)
                 log('M', f'extract: {sid}: finished — moving to next series')
             else:
@@ -430,10 +430,10 @@ def main():
     queue = load_queue()
     if not queue:
         raise SystemExit('empty queue (pipeline/queue.json)')
-    log('M', f'moz worker role={args.role} base={BASE} queue={queue}')
+    log('M', f'helper worker role={args.role} base={BASE} queue={queue}')
     if args.role == 'translate':
-        # fail fast if the Moz tokenrouter key cannot be read
-        llm = moz_llm_env()
+        # fail fast if the helper tokenrouter key cannot be read
+        llm = helper_llm_env()
         log('M', f'translate: model={llm["KUMO_MODEL"]} base_url={llm["KUMO_BASE_URL"]} key_len={len(llm["KUMO_API_KEY"])}')
         role_translate(queue, args.quality, args.once)
     else:

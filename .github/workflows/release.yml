@@ -48,7 +48,10 @@ jobs:
           target/${{ matrix.target }}/release/${{ matrix.binary }} --version
       - name: Verify Windows binary
         if: runner.os == 'Windows'
-        run: target\${{ matrix.target }}\release\${{ matrix.binary }} --version
+        run: |
+          target\${{ matrix.target }}\release\${{ matrix.binary }} --version
+          target\${{ matrix.target }}\release\${{ matrix.binary }} demo --output demo-out-win
+          if (!(Test-Path "demo-out-win")) { throw "Windows demo output was not created" }
       - name: Stage binary (unix)
         if: runner.os != 'Windows'
         run: cp target/${{ matrix.target }}/release/${{ matrix.binary }} ${{ matrix.artifact }}
@@ -60,9 +63,17 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Attach to release (unix)
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os != 'Windows'
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.artifact }}
+          generate_release_notes: true
+      - name: Attach to release (windows + icon)
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ matrix.artifact }}
+            assets/kumo.ico
           generate_release_notes: true

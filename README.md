@@ -15,21 +15,17 @@
 ---
 
 <div align="center">
+  <img src="assets/kumo-icon.png" alt="KUMO" width="96" style="border-radius:22px">
+  <br><br>
   <img src="docs/assets/dashboard.png" alt="KUMO Studio dashboard — manga translation" width="880">
   <br>
-  <sub>Manga &amp; webtoon translation — live logs, previews, PDF/CBZ/long-strip downloads, native file pickers.<br>ترجمه‌ی مانگا و وب‌تون — لاگ زنده، پیش‌نمایش، دانلود PDF/CBZ/نوار بلند و انتخابگر بومی فایل.</sub>
+  <sub>Dashboard v4 — sidebar workspace, midnight &amp; paper themes, live logs, previews, PDF/CBZ/long-strip downloads and native file pickers.<br>داشبورد نسخه‌ی ۴ — فضای کاری کناری، تم شب و کاغذی، لاگ زنده، پیش‌نمایش، دانلود PDF/CBZ/نوار بلند و انتخابگر بومی فایل.</sub>
   <br><br>
-  <img src="docs/assets/dashboard-novel.png" alt="KUMO Studio — novel translation card" width="880">
+  <img src="docs/assets/dashboard-fa.png" alt="KUMO Studio dashboard (Persian RTL, Paper theme)" width="880">
   <br>
-  <sub>Novel pipeline — EPUB/TXT/MD → A4 PDF, EPUB 3, Markdown with preview pages.<br>پایپ‌لاین رمان — EPUB/TXT/MD ← PDF چاپی، EPUB 3 و Markdown با پیش‌نمایش صفحات.</sub>
+  <sub>Full RTL Persian interface with Matching Midnight / Paper themes · رابط کاملاً راست‌به‌چپ فارسی با تم‌های شب و کاغذی.</sub>
   <br><br>
-  <img src="docs/assets/dashboard-editor.png" alt="KUMO Studio translation editor & learning" width="880">
-  <br>
-  <sub>Human-in-the-loop translation editor — edit lines, save to cache and teach the translation memory.<br>ویرایشگر ترجمه — اصلاح خطوط، ذخیره در کش و یادگیری در حافظه‌ی ترجمه.</sub>
-  <br><br>
-  <img src="docs/assets/dashboard-fa.png" alt="KUMO Studio dashboard (Persian, RTL)" width="880">
-  <br>
-  <sub>Full RTL Persian interface · رابط کاملاً راست‌به‌چپ فارسی.</sub>
+  <sub>Novel pipeline (EPUB/TXT/MD → PDF · EPUB 3 · Markdown), lightbox page previews, human-in-the-loop translation editor and glossary learning are built into the same sidebar workspace.<br>پایپ‌لاین رمان، پیش‌نمایش صفحات، ویرایشگر ترجمه و یادگیری واژه‌نامه در همان فضای کاری یکپارچه قرار دارند.</sub>
 </div>
 
 ---
@@ -45,9 +41,9 @@ KUMO is a complete, local-first translation studio for **manga, manhwa/webtoons 
 5. **Novels** — `kumo novel` turns EPUB, TXT, Markdown or HTML books into a print-ready A4 **PDF**, **EPUB 3** (RTL, embedded Vazirmatn, cover), **Markdown** and **TXT** with a literary Persian prompt, batched titles, glossary/TM reuse, optional review and resumable chapter caches. See [docs/NOVEL.md](docs/NOVEL.md).
 6. **Series workflow** — `kumo series` translates a whole folder of chapters with a shared glossary, TM reuse and resume (`--skip-existing`).
 7. **Agent tooling (MCP)** — `kumo mcp` runs a stdio Model Context Protocol server exposing 18 tools (`kumo_status`, `kumo_annotate`, `kumo_translate`, `kumo_series`, `kumo_novel`, `kumo_qa`, `kumo_learn`, glossary/TM/ideas/dream-plan/stats/doctor/ask) with clean stdout, captured logs and JSON reports; `--json` gives machine-readable output for scripts. See [docs/MCP.md](docs/MCP.md).
-8. **Friendly everywhere** — double-click `kumo.exe` (or run `kumo`) for a clean interactive menu; `kumo studio` opens the dashboard in your browser; native Windows/macOS/Linux file pickers in the dashboard; installers for Windows and Linux.
+8. **Friendly everywhere** — double-click `kumo.exe` (or run `kumo`) for a clean colour interactive menu; `kumo studio` opens the dashboard (on Windows in a chromeless Edge/Chrome app window); native Windows/macOS/Linux file pickers; installers for Windows and Linux.
 9. **Dream (overnight ideas)** — inspired by *sleepytoken*: mines TODO/IDEAS/NOTES files, **source-code TODO/FIXME comments** and your pin queue, turns the best ideas into specs and prompts, optionally runs an external coding agent with timeout, sanitized environment and local git checkpoints, and writes a morning report.
-10. **AI companion & dashboard v3** — `doctor --ai`, `ask`, and a bilingual local web studio with live logs, **page previews**, PDF/EPUB/CBZ/MD/TXT downloads, job cancel, onboarding checklist, settings/glossary editors, novel card, Dream controls and stats.
+10. **AI companion & dashboard v4** — `doctor --ai`, `ask`, and a polished bilingual local studio (sidebar workspace, Midnight/Paper themes, lightbox previews, keyboard shortcuts, RTL) with live logs, **page previews**, PDF/EPUB/CBZ/MD/TXT downloads, job cancel, onboarding checklist, settings/glossary editors, novel card, Dream controls and stats.
 
 ### Highlights in v0.5.x ✨
 
@@ -76,7 +72,7 @@ See [CHANGELOG.md](CHANGELOG.md) for everything.
 irm https://raw.githubusercontent.com/khiyarusa/kumo/main/scripts/install-windows.ps1 | iex
 ```
 
-This installs `kumo.exe` to `%LOCALAPPDATA%\KUMO`, adds it to your PATH, creates **KUMO Studio** shortcuts and launches the dashboard. You can also just download `kumo-windows-x86_64.exe` and double-click it — a clean colour menu opens (Enter = Studio dashboard in your browser).
+This installs `kumo.exe` (with the KUMO icon embedded) to `%LOCALAPPDATA%\KUMO`, adds it to your PATH, creates **KUMO Studio** Start Menu / Desktop shortcuts with the KUMO icon, and launches the dashboard in a clean Edge/Chrome app window. You can also just download `kumo-windows-x86_64.exe` and double-click it — a UTF-8 colour menu opens (Enter = Studio dashboard). Set `KUMO_BROWSER=default` to use your default browser instead of the app window.
 
 **Linux (one line):**
 
@@ -84,7 +80,7 @@ This installs `kumo.exe` to `%LOCALAPPDATA%\KUMO`, adds it to your PATH, creates
 curl -fsSL https://raw.githubusercontent.com/khiyarusa/kumo/main/scripts/install-linux.sh | bash
 ```
 
-Or download prebuilt binaries from [Releases](https://github.com/khiyarusa/kumo/releases) — Linux `kumo-linux-x86_64` (static musl build, runs on any distro without glibc dependencies) and Windows `kumo-windows-x86_64.exe` — or build from source:
+Or download prebuilt binaries from [Releases](https://github.com/khiyarusa/kumo/releases) — Linux `kumo-linux-x86_64` (static musl build, runs on any distro without glibc dependencies), Windows `kumo-windows-x86_64.exe` and the `kumo.ico` app icon — or build from source:
 
 ```bash
 git clone https://github.com/khiyarusa/kumo.git
@@ -265,14 +261,15 @@ kumo report                                     # morning report
 
 Details: [docs/DREAM_MODE.md](docs/DREAM_MODE.md).
 
-### Dashboard (`kumo ui`)
+### Dashboard v4 (`kumo ui` / `kumo studio`)
 
-- Status + live stats strip (chapters, pages, bubbles, TM reuses).
-- Translate: input/output/glossary paths, options, live log, cancel, **rendered page previews** and PDF/CBZ downloads.
-- Jobs list with status chips, log viewer, cancel for running jobs.
-- Settings editor (AI, translation, render, branding, dream) with validation; env-only keys are never written to disk.
-- Global glossary editor, Doctor (with AI diagnosis), Ask KUMO AI, Dream panel with ideas, logs and morning report.
-- Fully bilingual EN/FA with RTL, keyboard accessible, responsive, zero external web assets.
+- **Application shell**: sidebar workspace (Studio, Novel, Queue, Glossary, Editor, Dream, Diagnostics, Settings), sticky glass top bar, stat cards with icons and live platform/version badge.
+- **Midnight & Paper themes** — instant toggle (persisted), plus `?theme=light` / `?theme=dark` and `?lang=fa` / `?lang=en` URL overrides; pixel-tuned contrast in both themes.
+- Translate & Novel cards: input/output/glossary paths, options, live log, cancel, **rendered page previews** with click-to-zoom **lightbox**, PDF/EPUB/CBZ/MD/TXT downloads, native file pickers; Ctrl/Cmd+Enter starts the job.
+- Jobs queue with status chips, log viewer, cancel for running jobs; Settings editor (AI, translation, render, branding, dream) with validation and env-only keys never persisted.
+- Global glossary editor, translation editor & TM learning, Doctor (with AI diagnosis), Ask KUMO AI, Dream panel with ideas, logs and morning report.
+- Fully bilingual EN/FA with RTL, keyboard accessible, responsive, zero external web assets or CDNs.
+- **Windows**: `kumo studio` opens the dashboard in a clean chromeless Edge/Chrome app window; `kumo.exe` ships with the KUMO icon, UTF-8 + ANSI colours in classic consoles, and installers create Start Menu / Desktop shortcuts with the icon.
 
 ### CLI overview
 
@@ -296,7 +293,7 @@ Details: [docs/DREAM_MODE.md](docs/DREAM_MODE.md).
 | `kumo dream [--until HH:MM] [--duration 90m] [--max-tasks N] [--dry-run] [--agent CMD] [--mock]` | Overnight idea → spec → agent workflow. |
 | `kumo report [--dir DIR]` | Show the latest morning report. |
 | `kumo ui [--port 8787] [--host 127.0.0.1] [--open]` | Bilingual local web studio (server). |
-| `kumo studio [--port 8787]` | Start the dashboard and open it in your browser. |
+| `kumo studio [--port 8787]` | Start the dashboard in a clean app window (Edge/Chrome `--app` on Windows) or your browser. |
 | `kumo mcp` | Run the MCP stdio server for AI agents. |
 | `kumo` (no arguments) | Friendly interactive menu in a terminal (double-click friendly on Windows). |
 
@@ -382,10 +379,10 @@ kumo glossary extract ./chapter-01 -o ./glossary.toml --bible   # واژه‌ن�
 kumo translate ./chapter-42 -o ./out/ch42 --quality ultra      # بهترین کیفیت ترجمه
 kumo qa ./out/ch42 --strict                # بررسی کیفیت رایگان بدون AI
 kumo learn ./out/ch42                      # یادگیری ویرایش‌ها در حافظه‌ی ترجمه
-kumo studio                                # داشبورد + باز شدن خودکار مرورگر
+kumo studio                                # داشبورد در پنجره‌ی تمیز برنامه / مرورگر
 claude mcp add kumo -- kumo mcp            # استفاده توسط ایجنت‌های هوش مصنوعی
 ```
-> ویندوز: کافی است `kumo-windows-x86_64.exe` را دانلود و دابل‌کلیک کنید، یا در PowerShell اجرا کنید:
+> ویندوز: کافی است `kumo-windows-x86_64.exe` را دانلود و دابل‌کلیک کنید، یا در PowerShell اجرا کنید (نصب‌کننده میان‌بر با آیکون KUMO می‌سازد و داشبورد را در پنجره‌ی تمیز برنامه باز می‌کند):
 > `irm https://raw.githubusercontent.com/khiyarusa/kumo/main/scripts/install-windows.ps1 | iex`
 > لینوکس: `curl -fsSL https://raw.githubusercontent.com/khiyarusa/kumo/main/scripts/install-linux.sh | bash`
 

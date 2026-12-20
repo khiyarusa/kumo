@@ -269,7 +269,7 @@ class Kuru:
             raise RuntimeError('KUMO_SITE_USER / KUMO_SITE_PASS missing in .env')
         r = self._session.post(
             f'{self.base}/api/login', json={'username': user, 'password': pw},
-            headers={'origin': self.base, 'referer': self.base + '/', 'user-agent': 'Mozilla/5.0'}, timeout=30,
+            headers={'origin': self.base, 'referer': self.base + '/', 'user-agent': 'helperilla/5.0'}, timeout=30,
         )
         r.raise_for_status()
         d = r.json()
@@ -279,7 +279,7 @@ class Kuru:
         return self._token
 
     def headers(self, json_ct: bool = False, auth: bool = False) -> dict:
-        h = {'accept': 'application/json', 'user-agent': 'Mozilla/5.0', 'referer': self.base + '/', 'origin': self.base}
+        h = {'accept': 'application/json', 'user-agent': 'helperilla/5.0', 'referer': self.base + '/', 'origin': self.base}
         if json_ct:
             h['content-type'] = 'application/json'
         if auth:
@@ -319,7 +319,7 @@ class Kuru:
             try:
                 r = self._session.get(
                     f'{self.base}/img', params={'s': source, 'u': url},
-                    headers={'user-agent': 'Mozilla/5.0', 'referer': self.base + '/'}, timeout=timeout,
+                    headers={'user-agent': 'helperilla/5.0', 'referer': self.base + '/'}, timeout=timeout,
                 )
                 if r.status_code != 200:
                     raise RuntimeError(f'HTTP {r.status_code}')
@@ -458,7 +458,7 @@ def patch_toml_section(path: Path, section: str, values: dict) -> None:
 
 
 def delegated_key(series: Series, key: str) -> bool:
-    """Deterministic split for optional remote translation workers (e.g. odd Chapters on Moz)."""
+    """Deterministic split for optional remote translation workers (e.g. odd Chapters on a helper host)."""
     spec = str(series.data.get('delegation') or '').strip().lower()
     if not spec or spec == 'none':
         return False

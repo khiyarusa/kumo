@@ -3,6 +3,7 @@
 mod ai;
 mod annotate;
 mod config;
+mod console;
 mod doctor;
 mod dream;
 mod glossary;
@@ -266,7 +267,7 @@ enum Cmd {
         #[arg(long)]
         open: bool,
     },
-    /// Start the studio dashboard AND open it in your browser (best for double-click / Windows)
+    /// Start the studio dashboard in a clean app window (Edge/Chrome --app on Windows) or your browser
     Studio {
         #[arg(long)]
         port: Option<u16>,
@@ -758,6 +759,7 @@ fn load_cfg(cli: &Cli) -> Result<(Config, Lang)> {
 }
 
 fn main() {
+    console::init();
     if let Err(e) = run() {
         eprintln!("[kumo] error: {e:#}");
         std::process::exit(1);

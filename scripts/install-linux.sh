@@ -2,7 +2,7 @@
 # KUMO Studio installer for Linux (installs the static musl binary to ~/.local/bin)
 # Usage: curl -fsSL https://raw.githubusercontent.com/khiyarusa/kumo/main/scripts/install-linux.sh | bash
 set -euo pipefail
-repo="khiyarusa/kumo"
+repo="${KUMO_REPO:-khiyarusa/kumo}"
 dest="${KUMO_INSTALL_DIR:-$HOME/.local/bin}"
 mkdir -p "$dest"
 command -v curl >/dev/null || { echo "curl is required"; exit 1; }

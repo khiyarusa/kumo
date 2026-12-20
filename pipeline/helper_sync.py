@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SSH/tar sync helpers for the Moz helper server -> catcher-proud pipeline."""
+"""SSH/tar sync helpers for a helper server -> main host pipeline."""
 from __future__ import annotations
 
 import io
@@ -10,9 +10,9 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-SSH_HOST = os.environ.get('KUMO_CATCHER_HOST', 'ubuntu@3.129.86.41')
-SSH_KEY = os.environ.get('KUMO_CATCHER_KEY', os.path.expanduser('~/.ssh/kumo_catcher'))
-REMOTE_BASE = os.environ.get('KUMO_CATCHER_BASE', '/home/ubuntu/kumo-pipeline')
+SSH_HOST = os.environ.get('KUMO_MAIN_HOST', 'kumo@main-host')
+SSH_KEY = os.environ.get('KUMO_MAIN_KEY', os.path.expanduser('~/.ssh/kumo_helper'))
+REMOTE_BASE = os.environ.get('KUMO_MAIN_BASE', '/srv/kumo-pipeline')
 SSH = ['ssh', '-i', SSH_KEY, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new',
        '-o', 'ConnectTimeout=12', '-o', 'ServerAliveInterval=15', SSH_HOST]
 
@@ -22,7 +22,7 @@ def remote_my(series_id: str) -> str:
 
 
 def remote_claims(series_id: str) -> str:
-    return f'{REMOTE_BASE}/work/{series_id}/moz_claims'
+    return f'{REMOTE_BASE}/work/{series_id}/helper_claims'
 
 
 def remote_render_claims(series_id: str) -> str:
@@ -49,7 +49,7 @@ def remote_chapter_exists(series_id: str, key: str) -> bool:
 
 
 def remote_existing_keys(series_id: str) -> set[str]:
-    """Chapter keys already extracted (extract.ok) on catcher-proud."""
+    """Chapter keys already extracted (extract.ok) on main host."""
     my = remote_my(series_id)
     cmd = (f'cd "{my}" 2>/dev/null || exit 0; for d in ch*; do [ -d "$d" ] || continue; '
            f'[ -f "$d/extract.ok" ] && echo "${{d#ch}}"; done')
@@ -66,7 +66,7 @@ def push_extracted(series_id: str, key: str, local_my: Path) -> bool:
              f'{rel}/kumo/chapter-{key}']
     tar_bytes = make_tar(local_my, paths)
     my = remote_my(series_id)
-    cmd = (f'set -e; mkdir -p "{my}"; cd "{my}"; stage=".incoming_moz_ch{key}"; rm -rf "$stage"; '
+    cmd = (f'set -e; mkdir -p "{my}"; cd "{my}"; stage=".incoming_helper_ch{key}"; rm -rf "$stage"; '
            f'mkdir -p "$stage"; tar -C "$stage" -xf -; '
            f'if [ ! -e "ch{key}" ]; then mv "$stage/ch{key}" "ch{key}"; echo IMPORTED; '
            f'else rm -rf "$stage"; echo EXISTS; fi; rm -rf "$stage"')
@@ -94,7 +94,7 @@ def pull_prepared(series_id: str, key: str, local_my: Path) -> bool:
 
 
 def pull_tm(series_id: str, dest: Path) -> bool:
-    """Copy the main host's master translation memory for a series into the local Moz home."""
+    """Copy the main host's master translation memory for a series into the local helper home."""
     p = ssh_run(f'cat "{REMOTE_BASE}/data/{series_id}/kumo-home/tm.json" 2>/dev/null || true', timeout=60)
     if p.returncode != 0 or not p.stdout:
         return False
@@ -172,7 +172,7 @@ def remote_candidates(series_id: str) -> list[str]:
 
 
 def render_claim(series_id: str, key: str) -> bool:
-    """Atomically claim a chapter for rendering (shared between catcher-proud local renderers and
+    """Atomically claim a chapter for rendering (shared between main host local renderers and
     helper render workers via the owner file / stale TTL)."""
     cdir = remote_render_claims(series_id)
     cmd = (f'mkdir -p "{cdir}"; d="{cdir}/ch{key}"; '

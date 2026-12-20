@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Render-only helper worker (runs on Moz and app-01).
+"""Render-only helper worker (runs on a helper host and helper A).
 
-Rendering is CPU-bound; catcher-proud has only 2 vCPUs shared with translation. Helper hosts
-claim chapters that are already translated (translate.done, no render.done) from catcher-proud's
+Rendering is CPU-bound; main host has only 2 vCPUs shared with translation. Helper hosts
+claim chapters that are already translated (translate.done, no render.done) from main host's
 shared `work/<series>/render_claims/` queue, pull the prepared input + translated annotation cache
 over SSH, render the PDF from cache with the local KUMO binary, append the end page, and push the
 final PDF + render.done back atomically (push_translated writes render.done last).
@@ -27,7 +27,7 @@ os.environ.setdefault('KUMO_BASE', str(BASE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (Paths, key_sort_tuple, load_env, load_series, log, now_iso, patch_toml_section,
                     read_json, write_json_atomic)
-import moz_sync
+import helper_sync
 
 _active_lock = threading.Lock()
 _active_cache: dict = {'at': 0.0, 'sid': None}
@@ -49,7 +49,7 @@ def active_series(queue: list[str], max_age: float = 10.0) -> str | None:
             return _active_cache['sid']
     sid = None
     for cand in queue:
-        st = moz_sync.remote_state(cand)
+        st = helper_sync.remote_state(cand)
         if st.get('status') == 'finished':
             continue
         sid = cand
@@ -116,7 +116,7 @@ def run_cmd(cmd: list[str], env: dict, log_path: Path, timeout: int) -> int:
 
 def process_render(series, paths: Paths, key: str, slot: int, quality: str, floor: float, env_base: dict) -> bool:
     tag = f'RW{slot}'
-    if not moz_sync.pull_prepared(series.id, key, paths.mytrans):
+    if not helper_sync.pull_prepared(series.id, key, paths.mytrans):
         log(tag, f'ch{key}: pull_prepared failed')
         return False
     ch = paths.ch(key)
@@ -161,7 +161,7 @@ def process_render(series, paths: Paths, key: str, slot: int, quality: str, floo
                 'qa_blocking': blocking_qa, 'shortened': rep.get('shortened'),
                 'bubbles': rep.get('bubbles'), 'worker': f'render-{slot}'}
         write_json_atomic(kd / 'render_blocked.json', meta)
-        moz_sync.push_marker(series.id, key, 'render_blocked.json', meta)
+        helper_sync.push_marker(series.id, key, 'render_blocked.json', meta)
         log(tag, f'ch{key}: BLOCKED at render {meta}')
         return False
     final = paths.final_pdf(key)
@@ -177,8 +177,8 @@ def process_render(series, paths: Paths, key: str, slot: int, quality: str, floo
     write_json_atomic(kd / 'render.done', meta)
     pushed = False
     for attempt in range(1, 4):
-        if moz_sync.push_translated(series.id, key, ch, final.name, meta,
-                                    claim_dir=moz_sync.remote_render_claims(series.id)):
+        if helper_sync.push_translated(series.id, key, ch, final.name, meta,
+                                    claim_dir=helper_sync.remote_render_claims(series.id)):
             pushed = True
             break
         log(tag, f'ch{key}: push attempt {attempt} failed')
@@ -195,7 +195,7 @@ def worker_loop(slot: int, queue: list[str], once: bool = False):
     tag = f'RW{slot}'
     envf = load_env(BASE)
     env_base = {**os.environ, 'PYTHONUNBUFFERED': '1'}
-    # Prefer this host's own OpenCode tokenrouter key when present (Moz), else base .env key.
+    # Prefer this host's own OpenCode tokenrouter key when present (helper), else base .env key.
     try:
         import json
         oc = Path(os.path.expanduser('~/.config/opencode/opencode.json'))
@@ -228,11 +228,11 @@ def worker_loop(slot: int, queue: list[str], once: bool = False):
             paths.mytrans.mkdir(parents=True, exist_ok=True)
             quality = str(series.translation.get('quality') or 'ultra')
             floor = float(series.translation.get('min_font_floor', 9.0))
-            cands = moz_sync.remote_render_candidates(sid)
+            cands = helper_sync.remote_render_candidates(sid)
             cands.sort(key=key_sort_tuple)
             key = None
             for c in cands:
-                if moz_sync.render_claim(sid, c):
+                if helper_sync.render_claim(sid, c):
                     key = c
                     break
             if key is None:
@@ -244,7 +244,7 @@ def worker_loop(slot: int, queue: list[str], once: bool = False):
                 log(tag, f'ch{key}: claimed for render offload')
                 process_render(series, paths, key, slot, quality, floor, env_base)
             finally:
-                moz_sync.release_render_claim(sid, key)
+                helper_sync.release_render_claim(sid, key)
             if once:
                 return
         except Exception as e:  # noqa: BLE001

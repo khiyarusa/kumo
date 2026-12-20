@@ -22,11 +22,11 @@ pipeline/
   extract_novel.py           novel chapter extractor (KURU novel source or local chapter files)
   runner.py                  parallel run orchestrator (extract/translate/render/publish)
   publish.py                 Telegram + D1 + index.json + GitHub archive publisher
-  offload_worker.py          bounded remote OCR/prepare worker (app-01 or Moz; --reverse/--sync-catcher)
-  app01_pull.py              pulls completed prepared chapters from app-01 to the main host
-  moz_sync.py                SSH/tar push/pull helpers for the Moz helper server
-  moz_worker.py              Moz roles: descending extraction + delegated odd-chapter translate/render
-  queue_runner.py            automatic next-series orchestrator (catcher-proud)
+  offload_worker.py          bounded remote OCR/prepare worker (helper hosts; --reverse/--push-main)
+  pull_worker.py             pulls completed prepared chapters from an offload helper to the main host
+  helper_sync.py             SSH/tar push/pull helpers for helper host -> main host sync
+  helper_worker.py           helper roles: descending extraction + delegated translate/render
+  queue_runner.py            automatic next-series orchestrator (main host)
   queue.json                 series queue order, e.g. ["tbate", "jjk", "chainsaw-man"]
   tests/                     offline unit tests
 ```
@@ -78,12 +78,12 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
 - `extraction.mode`: `auto` (default: detected per chapter), `slices`, or `full`.
 - `extraction.ocr_band_height` / `ocr_band_step`: band geometry for sliced sources (defaults 8500 / 5500).
 - `translation.workers` (16) and `translation.render_workers` (1): parallel chapter workers and
-  local render workers on catcher-proud (override with `--workers` / `KUMO_RENDER_WORKERS`).
+  local render workers on main host (override with `--workers` / `KUMO_RENDER_WORKERS`).
 - `render`: KUMO `[render]` overrides patched into the per-series home config (`style_preset`
   `manhwa`/`manga`/`literary`, `auto_condense`, `max_lines_normal`).
-- `delegation`: deterministic split for the Moz translate+render workers: `odd`, `even`, or
-  `modN:R` (e.g. `mod8:0` = every 8th chapter goes to Moz, balanced against 22 local + 3 Moz
-  workers). Moz-rendered chapters arrive with `render.done`; the publisher stays strictly ordered.
+ - `delegation`: deterministic split for optional helper translate/render workers: `odd`, `even`, or
+  `modN:R` (e.g. `mod8:0` = every 8th chapter goes to a helper host). Helper-rendered chapters arrive
+  with `render.done`; the publisher stays strictly ordered.
 - `KUMO_OCR_BACKEND=vlm`: use the multimodal tokenrouter model (DeepSeek V4.1 Flash free,
   `VLM_API_KEY`) as an OCR/box backend for OCR bands and full pages instead of KURU Pro OCR.
   Used automatically for gap/fallback extraction when KURU `/api/pctr` is busy/unavailable;
@@ -144,51 +144,50 @@ Runner markers per chapter: `extract.ok`, `extract.json`, `prepare.ok`, `prepare
 `translate.done`, `qa.json`, `render.done`, `publish.done`. Interrupted runs resume from the
 per-page KUMO cache and markers; publishing is strictly in series order.
 
-## Offload server (app-01) with hard RAM cap
+## Offload helper with a hard RAM cap
 
 `offload_worker.py` runs extraction + preparation only (Pillow + requests + network to KURU) and
-writes done markers under `work/<series>/done/ch<key>.ok`. `app01_pull.py` watches those markers
+writes done markers under `work/<series>/done/ch<key>.ok`. `pull_worker.py` watches those markers
 over SSH and atomically imports prepared chapters into the main host.
 
 Recommended systemd user units:
 
-- app-01 `kumo-offload.service`:
+- Offload helper `kumo-offload.service`:
   `MemoryMax=950M`, `MemoryHigh=750M`, `MemorySwapMax=128M`, `CPUQuota=100%`, `Nice=10`
   (observed peak for 2 chapter workers ≈ 280 MB).
-- main host `kumo-tbate-pull.service`: `MemoryMax=64M`.
-- main host `kumo-tbate.service`: `MemoryMax=700M`, `MemoryHigh=600M`, `MemorySwapMax=384M`,
+- Main host `kumo-<series>-pull.service`: `MemoryMax=64M`.
+- Main host `kumo-<series>.service`: `MemoryMax=700M`, `MemoryHigh=600M`, `MemorySwapMax=384M`,
   `CPUQuota=140%`, `Nice=10`.
 
 ## Multi-server layout
 
-- **catcher-proud** (main host): `kumo-<series>.service` runner (16 translate workers, renderer,
-  ordered publisher; `MemoryMax=700M`), `kumo-<series>-pull.service` (app-01 puller, 64M), and
-  `kumo-queue.service` queue orchestrator (64M). `queue_runner.py` watches `state.json` and, when
+- **Main host**: `kumo-<series>.service` runner (translate workers, renderer, ordered publisher),
+  `kumo-<series>-pull.service` (offload helper puller), and `kumo-queue.service` queue orchestrator. `queue_runner.py` watches `state.json` and, when
   the active series reaches `status=finished`, stops its puller and starts the next series' runner,
-  puller and app-01 offload unit automatically.
-- **app-01** (extraction helper, `MemoryMax=950M`): `offload_worker.py --series <id> --workers 2
+  puller and offload helper unit automatically.
+- **Offload helper** (extraction helper): `offload_worker.py --series <id> --workers 2
   --page-concurrency 4` walks chapters ascending; one pre-created `kumo-offload-<series>.service`
-  per queued series (started by the queue orchestrator).
-- **Render offload (Moz + app-01)**: rendering is CPU-heavy, so both helpers also run
-  `render_worker.py` (`kumo-moz-render.service` on Moz, `kumo-render.service` on app-01,
-  `MemoryMax=340M`, `CPUQuota=150%`). They claim already-translated chapters from the shared
-  `work/<series>/render_claims/` queue (atomic mkdir + `owner` file + stale TTL, shared with the
-  local runner's renderers), pull prepared input + annotation cache over SSH, render from cache
-  with the local KUMO binary, append the end page, and push the PDF + `render.done` back
-  atomically. Helper hosts support their own SSH key to catcher-proud; app-01 needs `pymupdf`.
-- **Moz** (2 vCPU helper, systemd user units with hard caps):
-  - `kumo-moz-extract.service` (`MOZ_EXTRACT_WORKERS=2`, `MOZ_PAGE_CONCURRENCY=2`, `MemoryMax=560M`,
-    `CPUQuota=140%`, `Nice=12`): `moz_worker.py extract` runs `offload_worker --reverse
-    --sync-catcher`, extracting the tail of the active series and pushing prepared chapters
-    atomically to catcher-proud (raw slices never leave Moz).
-  - `kumo-moz-translate.service` (`MOZ_TRANSLATE_WORKERS=3`, `MemoryMax=780M`, `CPUQuota=170%`,
-    `Nice=8`): `moz_worker.py translate` claims odd prepared chapters on catcher-proud
-    (`work/<series>/moz_claims/ch<key>` with 45-min stale-claim TTL), pulls them, translates with
-    Moz's own OpenCode tokenrouter key (read at runtime from the local OpenCode config, never
+  per queued series (started by the queue orchestrator). Set `KUMO_HELPER_SSH` on the main host.
+- **Render helpers (optional)**: rendering is CPU-heavy, so helper machines can run
+  `render_worker.py` (e.g. `kumo-render-helper.service` with `MemoryHigh=360M`, `MemoryMax=520M`).
+  They claim already-translated chapters from the shared `work/<series>/render_claims/` queue
+  (atomic mkdir + `owner` file + stale TTL, shared with the local runner's renderers), pull
+  prepared input + annotation cache over SSH, render from cache with the local KUMO binary,
+  append the end page, and push the PDF + `render.done` back atomically. Each helper uses its own
+  SSH key to the main host (`KUMO_MAIN_HOST`, `KUMO_MAIN_KEY`, `KUMO_MAIN_BASE`) and needs `pymupdf`.
+- **Translate helper (optional 2 vCPU host, systemd user units with hard caps)**:
+  - `kumo-helper-extract.service` (`HELPER_EXTRACT_WORKERS=1`, `HELPER_PAGE_CONCURRENCY=2`, `MemoryMax=320M`,
+    `CPUQuota=120%`, `Nice=15`): `helper_worker.py extract` runs `offload_worker --reverse
+    --push-main`, extracting the tail of the active series and pushing prepared chapters
+    atomically to the main host (raw slices never leave the helper).
+  - `kumo-helper-translate.service` (`HELPER_TRANSLATE_WORKERS=3`, `MemoryMax=780M`, `CPUQuota=170%`,
+    `Nice=8`): `helper_worker.py translate` claims odd prepared chapters on main host
+    (`work/<series>/helper_claims/ch<key>` with 45-min stale-claim TTL), pulls them, translates with
+    the helper's own OpenCode tokenrouter key (read at runtime from the local OpenCode config, never
     printed or committed), runs QA, renders, appends the end page and pushes PDF + markers back
     (`render.done` written last atomically).
-  - Both Moz roles follow `queue.json` and switch to the next series when the active series'
-    `state.json` on catcher-proud reports `finished`.
+  - Both helper roles follow `queue.json` and switch to the next series when the active series'
+    `state.json` on the main host reports `finished`.
 
 Image notes: extension must match real bytes (sources sometimes serve PNG/WebP under `.jpg`
 URLs). `extract_comic.py` sniffs magic bytes and `prepare_comic.py` re-homes/re-encodes pages
@@ -199,12 +198,14 @@ accordingly, verifying the magic before KUMO ever sees the input.
 - Whole-chapter cross-page translation batching (v0.8.2) + `[ai] disable_thinking = true`
   (v0.8.3) remove hidden reasoning tokens from thinking models and cut LLM calls/prompt tokens
   by an order of magnitude without changing the ultra passes.
-- Balanced delegation (`mod8:0`): ~1/8 of chapters are translated+rendered on Moz, the rest by
-  catcher-proud; helpers render additional ready chapters from the shared render queue.
-- `CPUQuota=200%` on catcher-proud (2 vCPU), 16 translate workers, 1 local renderer; extraction
-  is split ascending on app-01 and descending on Moz (`--reverse --sync-catcher`).
+- Balanced delegation (`mod8:0`): ~1/8 of chapters can be translated+rendered on a helper host, the
+  rest by the main host; helpers render additional ready chapters from the shared render queue.
+- Extraction can be split ascending on the offload helper and descending on another helper
+  (`--reverse --push-main`), coordinated through `queue.json` and per-series state.
 - Placeholder/dead source pages automatically fall back to `manhwa18` (`alt_source.py`) with
-  patient retries; KURU `pc_busy` OCR retries use extended backoff.
+  patient retries; KURU `pc_busy` OCR retries use short polling.
+- `KUMO_OCR_BACKEND=vlm` switches OCR to a multimodal OpenAI-compatible model (e.g. DeepSeek
+  V4.1 Flash on tokenrouter, `VLM_API_KEY`), for both stitched bands and full manga pages.
 
 ## Quality gates
 

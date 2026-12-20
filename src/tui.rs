@@ -16,10 +16,12 @@ fn colors_enabled() -> bool {
     if !cfg!(windows) {
         return true;
     }
-    // Windows Terminal / modern terminals advertise WT_SESSION or TERM
+    // Windows Terminal / modern terminals advertise WT_SESSION or TERM; classic consoles work
+    // too once console.rs has enabled virtual-terminal processing + UTF-8 output.
     std::env::var_os("WT_SESSION").is_some()
         || std::env::var_os("TERM").is_some()
         || std::env::var_os("ConEmuANSI").is_some()
+        || crate::console::ansi_enabled()
 }
 
 fn paint(code: &str, s: &str) -> String {

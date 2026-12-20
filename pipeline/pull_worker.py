@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Puller: copy prepared chapters produced by an offload worker (e.g. app-01) into the
+"""Puller: copy prepared chapters produced by an offload helper worker into the
 main pipeline's per-series work tree, atomically and only when complete."""
 from __future__ import annotations
 
@@ -21,11 +21,13 @@ from common import Paths, load_series, log, now_iso
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--series', required=True)
-    ap.add_argument('--host', default=os.environ.get('KUMO_APP01_HOST', 'ubuntu@77.112.69.82'))
-    ap.add_argument('--key', default=os.environ.get('KUMO_APP01_KEY', '/home/ubuntu/.ssh/kumo_app01'))
-    ap.add_argument('--remote-base', default=os.environ.get('KUMO_OFFLOAD_BASE', '/home/ubuntu/kumo-offload'))
+    ap.add_argument('--host', default=os.environ.get('KUMO_OFFLOAD_HOST', ''))
+    ap.add_argument('--key', default=os.path.expanduser(os.environ.get('KUMO_OFFLOAD_KEY', '~/.ssh/kumo_offload')))
+    ap.add_argument('--remote-base', default=os.environ.get('KUMO_OFFLOAD_BASE', '/srv/kumo-offload'))
     ap.add_argument('--interval', type=int, default=4)
     args = ap.parse_args()
+    if not args.host:
+        raise SystemExit('--host or KUMO_OFFLOAD_HOST is required (SSH target of the offload helper)')
     series = load_series(args.series)
     paths = Paths(series)
     local_my = paths.mytrans

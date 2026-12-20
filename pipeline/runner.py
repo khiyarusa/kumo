@@ -822,7 +822,7 @@ def main():
             'chapters_total': len(CHAPTERS), 'chapters_published': len(PUBLISHED),
             'published_frontier': next((k for k in CHAPTERS if k not in PUBLISHED), None),
             'workers_count': WORKERS, 'quality': QUALITY,
-            'external_extract': EXTERNAL_EXTRACT, 'memory_cap_note': 'catcher-proud 700M / app-01 950M',
+            'external_extract': EXTERNAL_EXTRACT, 'memory_cap_note': 'main host 700M / helper A 950M',
             'workers': {}, 'updated_at': now_iso(),
         })
         write_json_atomic(PATHS.state, STATE)

@@ -68,8 +68,8 @@ author = ""
 
 [branding]
 team_name = "KUMO"
-channel = "@KUMOMANGWA"
-creator = "@Mozrd"
+channel = ""
+creator = ""
 end_page_title = "به ما بپیوندید"
 end_page_image = ""
 end_page_note = ""
@@ -360,10 +360,10 @@ fn d_team() -> String {
     "KUMO".into()
 }
 fn d_channel() -> String {
-    "@KUMOMANGWA".into()
+    String::new()
 }
 fn d_creator() -> String {
-    "@Mozrd".into()
+    String::new()
 }
 fn d_join() -> String {
     "به ما بپیوندید".into()
@@ -607,7 +607,7 @@ mod tests {
     fn template_parses_and_redacts() {
         let cfg: Config = toml::from_str(CONFIG_TEMPLATE).expect("template must be valid TOML");
         assert_eq!(cfg.target_language, "fa");
-        assert_eq!(cfg.branding.channel, "@KUMOMANGWA");
+        assert_eq!(cfg.branding.channel, "");
         let mut c2 = cfg.clone();
         c2.ai.api_key = "secret".into();
         let j = c2.public_json();

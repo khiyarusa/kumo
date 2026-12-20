@@ -1859,43 +1859,44 @@ pub fn make_end_page(cfg: &Config, te: &mut TextEngine) -> RgbaImage {
         1.5,
     );
     y += dh + 34.0;
-    // chips / handles
-    let channel = if b.channel.trim().is_empty() {
-        "@KUMOMANGWA"
-    } else {
-        b.channel.trim()
-    };
-    let creator = if b.creator.trim().is_empty() {
-        "@Mozrd"
-    } else {
-        b.creator.trim()
-    };
-    let line = format!("کانال: \u{2066}{channel}\u{2069}   •   سازنده: \u{2066}{creator}\u{2069}");
-    let _ = te.draw_fixed(
-        &mut img,
-        &line,
-        cx + 2.0,
-        y + 3.0,
-        950.0,
-        FAMILY_NORMAL,
-        700,
-        [0u8, 0, 0, 180],
-        30.0,
-        1.5,
-    );
-    let _ = te.draw_fixed(
-        &mut img,
-        &line,
-        cx,
-        y,
-        950.0,
-        FAMILY_NORMAL,
-        700,
-        white,
-        30.0,
-        1.5,
-    );
-    y += 76.0;
+    // optional channel / creator handles (only shown when the user configured them)
+    let channel = b.channel.trim();
+    let creator = b.creator.trim();
+    let mut parts: Vec<String> = Vec::new();
+    if !channel.is_empty() {
+        parts.push(format!("کانال: \u{2066}{channel}\u{2069}"));
+    }
+    if !creator.is_empty() {
+        parts.push(format!("سازنده: \u{2066}{creator}\u{2069}"));
+    }
+    if !parts.is_empty() {
+        let line = parts.join("   •   ");
+        let _ = te.draw_fixed(
+            &mut img,
+            &line,
+            cx + 2.0,
+            y + 3.0,
+            950.0,
+            FAMILY_NORMAL,
+            700,
+            [0u8, 0, 0, 180],
+            30.0,
+            1.5,
+        );
+        let _ = te.draw_fixed(
+            &mut img,
+            &line,
+            cx,
+            y,
+            950.0,
+            FAMILY_NORMAL,
+            700,
+            white,
+            30.0,
+            1.5,
+        );
+        y += 76.0;
+    }
     if !b.end_page_note.trim().is_empty() {
         te.draw_fixed(
             &mut img,

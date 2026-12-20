@@ -19,7 +19,7 @@ from pathlib import Path
 from common import Kuru, Paths, Series, load_env, log, now_iso, write_json_atomic
 import vlm_ocr
 
-UA = ('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
+UA = ('helperilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
       'Chrome/124.0 Safari/537.36')
 AD_RE = re.compile(r'READ\s+CHAPTER\s+HER|READ\s+HERE|ULTMANGA\.COM', re.I)
 IMG_RE = re.compile(r'https://img\d*\.manhwa18\.cc/uploads/[^"\'\s<>\\]+?\.(?:jpg|jpeg|png|webp)', re.I)

@@ -62,8 +62,8 @@ author = ""
 
 [branding]
 team_name = "KUMO"
-channel = "@KUMOMANGWA"
-creator = "@Mozrd"
+channel = ""
+creator = ""
 end_page_title = "به ما بپیوندید"
 end_page_image = ""
 end_page_note = ""
