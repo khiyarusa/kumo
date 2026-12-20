@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.5 — 2026-12-20
+
+- **Faster bubble cleaning (render speedup)**: glyph-core segmentation stops at the strictest threshold pass that already captures a solid glyph core (≥8% of the text box) instead of running all five full-crop passes; anti-aliasing, soft glow and low-contrast remnants are still erased by the residual paper-deviation pass. Cuts render CPU per chapter substantially with identical normal-bubble output; 58 Rust tests pass.
+
+
 ## v0.8.4 — 2026-12-20
 
 - **Glossary QA ignores optional Persian diacritics/tatweel**: source-level ZWNJ/space folding now also strips Arabic harakat, superscript alef and tatweel, so «اِلی» satisfies the glossary term «الی» (fixes a false `glossary_missing` block on TBATE ch174). Adds a regression test; 58 Rust tests pass.
