@@ -73,28 +73,32 @@ fn key_of(target: &str, kind: &str, source: &str) -> String {
     )
 }
 
-/// Levenshtein distance over chars, with an early-exit ceiling for speed.
-fn levenshtein_bounded(a: &[char], b: &[char], max: usize) -> usize {
-    let (n, m) = (a.len(), b.len());
-    if n.abs_diff(m) > max {
-        return max + 1;
-    }
-    let mut prev: Vec<usize> = (0..=m).collect();
-    let mut cur = vec![0usize; m + 1];
-    for i in 1..=n {
-        cur[0] = i;
-        let mut row_min = cur[0];
-        for j in 1..=m {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
-            row_min = row_min.min(cur[j]);
-        }
-        if row_min > max {
-            return max + 1;
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[m]
+/// Token view used by fuzzy TM matching: lowercase alphanumeric words with repeated-letter
+/// elongation collapsed (e.g. `KYAAAAAA` -> `kyaa`). Two lines are fuzzy-compatible only when
+/// these token sequences are identical, so punctuation/spacing/elongation differences match
+/// while word substitutions (names, nouns, numbers) never do.
+fn fuzzy_tokens(text: &str) -> Vec<String> {
+    normalize_source(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            let mut out = String::with_capacity(t.len());
+            let mut prev = '\0';
+            let mut run = 0usize;
+            for ch in t.chars() {
+                if ch == prev {
+                    run += 1;
+                } else {
+                    prev = ch;
+                    run = 1;
+                }
+                if run <= 2 {
+                    out.push(ch);
+                }
+            }
+            out
+        })
+        .collect()
 }
 
 impl TranslationMemory {
@@ -158,49 +162,34 @@ impl TranslationMemory {
         None
     }
 
-    /// Conservative fuzzy lookup for near-identical lines (>= 12 chars, <= 8% edit distance).
+    /// Conservative fuzzy lookup for near-identical lines: differences are limited to
+    /// punctuation, spacing, case and repeated-letter elongation (e.g. `!!` vs `!`, `KYAAAA` vs
+    /// `KYAAA`). Word/name substitutions are rejected even when edit distance is small.
     pub fn lookup_fuzzy(&self, source: &str, target: &str, kind: &str) -> Option<TmHit> {
-        let norm = normalize_source(source);
-        let chars: Vec<char> = norm.chars().collect();
-        if chars.len() < 12 {
+        let src_tokens = fuzzy_tokens(source);
+        if src_tokens.is_empty() || source.chars().count() < 8 {
             return None;
         }
-        let max_dist = (chars.len() / 14).max(1);
         let target_low = target.trim().to_lowercase();
         let kind_low = kind.trim().to_lowercase();
-        let mut best: Option<(usize, usize)> = None;
-        for (i, e) in self.entries.iter().enumerate() {
+        for e in &self.entries {
             if e.target.trim().to_lowercase() != target_low
                 || e.kind.trim().to_lowercase() != kind_low
             {
                 continue;
             }
-            let other: Vec<char> = normalize_source(&e.source).chars().collect();
-            if other.len().abs_diff(chars.len()) > max_dist {
+            if e.translation.trim().is_empty() {
                 continue;
             }
-            if let Some((dist, _)) = best {
-                if dist == 0 {
-                    break;
-                }
-            }
-            let d = levenshtein_bounded(&chars, &other, max_dist);
-            if d <= max_dist && best.map(|(bd, _)| d < bd).unwrap_or(true) {
-                best = Some((d, i));
-            }
-        }
-        best.and_then(|(_, idx)| {
-            let e = &self.entries[idx];
-            if e.translation.trim().is_empty() {
-                None
-            } else {
-                Some(TmHit {
+            if fuzzy_tokens(&e.source) == src_tokens {
+                return Some(TmHit {
                     translation: e.translation.clone(),
                     fuzzy: true,
                     source: e.source.clone(),
-                })
+                });
             }
-        })
+        }
+        None
     }
 
     fn bump_use(&mut self, source: &str, target: &str, kind: &str) {
@@ -404,6 +393,50 @@ mod tests {
                 "narration"
             )
             .is_none());
+    }
+
+    #[test]
+    fn fuzzy_never_substitutes_names_or_words() {
+        let mut tm = TranslationMemory::open(tmp_path("fuzzy-names"));
+        tm.insert(
+            "IT TOOK PRACTICE, BUT AYA CAN SENSE PEOPLE FROM A SHORT DISTANCE.",
+            "تمرین لازم داشت، ولی آیا می‌تونه از فاصله‌ی کوتاه آدم‌ها رو حس کنه.",
+            "speech",
+            "fa",
+            "",
+        );
+        tm.insert(
+            "NO ONE HERE WILL BE ON THE LOOKOUT FOR WITCHES.",
+            "هیچ‌کس این‌جا دنبال جادوگرها نمی‌گرده.",
+            "speech",
+            "fa",
+            "",
+        );
+        tm.insert(
+            "GOOD MORNING, ARTHUR!!",
+            "صبح بخیر، آرتور!!",
+            "speech",
+            "fa",
+            "",
+        );
+        assert!(tm
+            .lookup_fuzzy(
+                "IT TOOK PRACTICE, BUT MICA CAN SENSE PEOPLE FROM A SHORT DISTANCE.",
+                "fa",
+                "speech"
+            )
+            .is_none());
+        assert!(tm
+            .lookup_fuzzy(
+                "NO ONE HERE WILL BE ON THE LOOKOUT FOR LANCES.",
+                "fa",
+                "speech"
+            )
+            .is_none());
+        let hit = tm
+            .lookup_fuzzy("GOOD MORNING, ARTHUR!!!!", "fa", "speech")
+            .expect("punctuation-only change should fuzzy match");
+        assert!(hit.fuzzy);
     }
 
     #[test]

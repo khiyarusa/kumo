@@ -18,14 +18,14 @@ import requests
 DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-1214-free'
 DEFAULT_BASE = 'https://api.tokenrouter.com/v1'
 PROMPT = (
-    'This is a manga/manhwa page band (read top to bottom). Find every speech bubble, narration box '
-    'and floating text that contains words. For each item return: "s" = the exact English text '
-    '(multiple lines joined with spaces, no translation), "k" = "bubble" for text in a speech bubble '
-    'or "free" for narration/caption/floating text, and "b" = [x0,y0,x1,y1] the box around the text '
-    'block in 0-1000 normalized coordinates relative to THIS image (x from left, y from top). '
-    'Return every bubble in reading order; never skip text; never translate. Skip pure sound-effect '
-    'art without words. Return ONLY a JSON array like '
-    '[{"b":[100,200,500,260],"k":"bubble","s":"Hello there."}]. No markdown, no commentary.'
+    'This is a manga/manhwa page band (or full page). Find every speech bubble or narration box '
+    'that contains words. For each one return the bounding box of the ENTIRE BUBBLE/BOX including '
+    'its outline (not just the text) as [x0,y0,x1,y1] normalized 0-1000 relative to THIS image, '
+    'the exact English text inside as "s" (multiple lines joined with spaces, no translation), and '
+    '"k": "bubble" for a speech bubble or "free" for narration/floating text. List each bubble '
+    'exactly once in top-to-bottom reading order (never duplicate), skip pure sound effects without '
+    'words. Return ONLY a JSON array like '
+    '[{"b":[100,200,500,380],"k":"bubble","s":"Hello there."}]. No markdown, no commentary.'
 )
 
 
@@ -97,7 +97,7 @@ def _parse_items(content: str, w: int, h: int) -> list[dict] | None:
 
 
 def vlm_ocr(jpeg: bytes, w: int, h: int, env: dict | None = None, timeout: int = 120,
-            retries: int = 3, logger=None) -> dict:
+            retries: int = 5, logger=None) -> dict:
     key, base, model = _cfg(env)
     if not key:
         raise RuntimeError('VLM OCR key missing')
@@ -105,8 +105,9 @@ def vlm_ocr(jpeg: bytes, w: int, h: int, env: dict | None = None, timeout: int =
     try:
         from PIL import Image
         im = Image.open(io.BytesIO(jpeg)).convert('RGB')
-        if max(im.size) > 2400:
-            im.thumbnail((2400, 2400))
+        max_side = int(os.environ.get('VLM_MAX_SIDE', '2400'))
+        if max(im.size) > max_side:
+            im.thumbnail((max_side, max_side))
             buf = io.BytesIO()
             im.save(buf, 'JPEG', quality=85)
             send = buf.getvalue()
@@ -131,7 +132,17 @@ def vlm_ocr(jpeg: bytes, w: int, h: int, env: dict | None = None, timeout: int =
                               json=body, timeout=timeout)
             if r.status_code != 200:
                 last = RuntimeError(f'HTTP {r.status_code}: {r.text[:120]}')
-                time.sleep(2.0 * (attempt + 1))
+                if r.status_code == 429:
+                    wait = 8.0 * (attempt + 1)
+                    ra = r.headers.get('retry-after') or r.headers.get('Retry-After')
+                    if ra:
+                        try:
+                            wait = max(wait, min(60.0, float(ra)))
+                        except ValueError:
+                            pass
+                    time.sleep(wait)
+                else:
+                    time.sleep(2.0 * (attempt + 1))
                 continue
             d = r.json()
             msg = d['choices'][0]['message']

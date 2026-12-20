@@ -103,8 +103,9 @@ def main() -> None:
             return
 
     env = load_env(series.base)
+    direct_only = vlm_ocr.enabled() and (series.source or '').lower() == 'mangapill'
     # keep a minimal .env next to the work if a remote worker copied scripts without secrets
-    if not env.get('KUMO_SITE_USER') or not env.get('KUMO_SITE_PASS'):
+    if not direct_only and (not env.get('KUMO_SITE_USER') or not env.get('KUMO_SITE_PASS')):
         raise SystemExit('KUMO_SITE_USER / KUMO_SITE_PASS missing in .env')
     kuru = Kuru(env)
 
@@ -177,8 +178,9 @@ def main() -> None:
 
     # OCR every image/slice
     conc_ocr = int(os.environ.get('KUMO_OCR_CONCURRENCY') or series.extraction.get('ocr_concurrency', 4))
-    # ensure logged in once before parallel requests
-    kuru.login()
+    # ensure logged in once before parallel KURU requests (direct/VLM mode needs no KURU login)
+    if not vlm_ocr.enabled() and not direct_only:
+        kuru.login()
     t_ocr = time.time()
     ocr_results: list[dict] = []
     ocr_bands: list[dict] = []
@@ -199,8 +201,8 @@ def main() -> None:
         for h in heights_s:
             yoff.append(yoff[-1] + h)
         total_h = yoff[-1]
-        band_h = int(series.extraction.get('ocr_band_height', 8500))
-        step = int(series.extraction.get('ocr_band_step', 5500))
+        band_h = int(os.environ.get('KUMO_OCR_BAND_HEIGHT') or series.extraction.get('ocr_band_height', 8500))
+        step = int(os.environ.get('KUMO_OCR_BAND_STEP') or series.extraction.get('ocr_band_step', 5500))
         if total_h <= band_h:
             bands = [(0, total_h)]
         else:

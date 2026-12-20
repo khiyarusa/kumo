@@ -14,6 +14,7 @@ series/<id>/glossary.toml    KUMO glossary + extra style rules
 series/<id>/story-bible.md   characters/world/continuity bible
 pipeline/
   common.py                  config loader, KURU client, chapter keys/order helpers
+  source_direct.py           direct source downloader (MangaPill chapter list/pages/CDN images)
   filters.py                 credits/SFX/meta/hallucination filters + text merge helpers
   extract_comic.py           comic/manga/manhwa extractor (full pages or sliced sources)
   alt_source.py              fallback extractor for chapters replaced by ad placeholders (manhwa18)
@@ -84,11 +85,20 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
  - `delegation`: deterministic split for optional helper translate/render workers: `odd`, `even`, or
   `modN:R` (e.g. `mod8:0` = every 8th chapter goes to a helper host). Helper-rendered chapters arrive
   with `render.done`; the publisher stays strictly ordered.
+- **Direct source downloads (no KURU proxy)**: for `source: "mangapill"` series (JJK, Chainsaw
+  Man, …), chapter lists, chapter page URLs and page images are fetched directly from MangaPill and
+  its CDN by `source_direct.py` (`KUMO_DIRECT_DOWNLOAD=0` disables this and falls back to KURU).
+  Combined with `KUMO_OCR_BACKEND=vlm` extraction needs no KURU account or API at all; only source
+  pages/OCR are direct, translation/TM/glossary/QA are unchanged. `source_id` is the MangaPill
+  series path, e.g. `2085/jujutsu-kaisen` or `723/chainsaw-man`.
 - `KUMO_OCR_BACKEND=vlm`: use the multimodal tokenrouter model (DeepSeek V4.1 Flash free,
   `VLM_API_KEY`) as an OCR/box backend for OCR bands and full pages instead of KURU Pro OCR.
   Used automatically for gap/fallback extraction when KURU `/api/pctr` is busy/unavailable;
   tall bands are downscaled to 2400px before the vision call and boxes are mapped back to
   original pixel coordinates. Output schema is identical to KURU OCR (bubbles + boxes + text).
+  HTTP 429 rate limits are retried with `Retry-After`-aware backoff; VLM badge/item duplicates from
+  overlapping bands are merged in `prepare_comic.py` by normalised text + box proximity (genuine
+  far-apart repeated lines are preserved).
 - `fallback`: optional alternate provider for placeholder chapters, e.g.
   `{"provider": "manhwa18", "series_url": "https://manhwa18.cc/webtoon/...", "referer": "https://manhwa18.cc/"}`.
   `extract_comic.py` detects ad-only card pages or a dead/1×1/corrupt primary page automatically and
@@ -98,8 +108,9 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
 
 ### Comics / manga / manhwa (`extract_comic.py` + `prepare_comic.py`)
 
-1. Fetch chapter list/pages from KURU and download source images (validated with Pillow; tiny blank
-   WebP pages are accepted — only invalid headers are rejected).
+1. Fetch chapter list/pages from the source and download images (validated with Pillow; tiny blank
+   WebP pages are accepted — only invalid headers are rejected). MangaPill series download directly
+   (chapter list → chapter page → CDN image); other sources go through KURU.
 2. Auto-detect layout per chapter:
    - **long pages**: each source image is a page; full-page OCR via KURU Pro AI;
    - **sliced pages** (e.g. Thunderscans short strips): slices are stitched locally into tall
@@ -110,8 +121,16 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
 3. Clean the text boxes: the stitcher places KUMO page boundaries only at *clean seams* (no bubble
    touches/crosses the seam) and groups slices up to `max_page_height`; images are saved as JPEG
    quality 93 with normalised 0..1000 sidecars.
-4. Filters remove scanlation credits, title-page meta, patreon/discord/update notices, SFX/art
-   lettering, gibberish and OCR hallucinations while keeping story dialogue and system text.
+4. Filters remove scanlation credits (including `Color by:` / `QC by:` / `Editors:` /
+   `Designers:` / production-manager credit blocks), title-page meta, patreon/discord/update
+   notices, SFX/art lettering, gibberish and OCR hallucinations while keeping story dialogue and
+   system text.
+
+Translation-memory fuzzy matching only accepts punctuation/spacing/elongation differences (same
+word tokens), never word or name substitutions. Render/dedup QA gates treat external blocking
+issues as blockers while tolerating KUMO's internal duplicate-only `qa_remaining`; render-only helper
+workers disable AI `auto_shorten` so a network stall can never freeze a chapter render. The queue
+orchestrator stops stale OCR offload units on the helper host before starting the next series.
 
 ### Novels (`extract_novel.py`)
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.1 — 2026-12-20
+
+- **Direct source downloads independent of the KURU proxy (`pipeline/source_direct.py`)**: MangaPill series (`source: "mangapill"`, e.g. JJK `2085/jujutsu-kaisen`, Chainsaw Man `723/chainsaw-man`) now fetch chapter lists, page lists and CDN images directly; with `KUMO_OCR_BACKEND=vlm` extraction needs no KURU login/proxy at all (`KUMO_DIRECT_DOWNLOAD=0` restores KURU). Works from the offload helpers as well as the main host.
+- **VLM OCR extraction hardening**: retries HTTP 429 with `Retry-After`-aware backoff (5 attempts); prompt asks for full bubble boxes and no duplicates; band height/step are env-tunable; duplicate readings from overlapping bands are merged by normalised text + box proximity while genuine far-apart repeated lines survive; extra scanlation credit patterns (`Color by:`, `QC by:`, `Editors:`, `Designers:`, production managers, support notices) are filtered.
+- **Translation-memory safety**: fuzzy TM lookup now only accepts punctuation/spacing/case/elongation differences with identical word tokens, so near-identical lines with a different name or noun (MICA vs AYA, LANCES vs WITCHES) are translated fresh by AI instead of silently reusing the wrong translation. Regression tests added.
+- **Reliability fixes for long production runs**: render/QA gates aggregate external blocking QA correctly while tolerating duplicate-only KUMO `qa_remaining` on all runner/helper workers; render-only helpers disable network-dependent AI `auto_shorten`; `publish.py --replace` uploads the replacement before deleting the old Telegram message; the queue orchestrator stops stale helper offload units when advancing series. All Rust and Python tests pass.
+
 ## v0.9.0 — 2026-12-20
 
 - **KUMO Studio dashboard v4 (major UI redesign, English + فارسی RTL)**:

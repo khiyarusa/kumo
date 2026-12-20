@@ -16,7 +16,13 @@ from urllib.parse import quote
 
 import requests
 
+import source_direct
+
 KURU = 'https://readkuru.com'
+
+
+def _direct_enabled(source: str) -> bool:
+    return (source or '').lower() == 'mangapill' and os.environ.get('KUMO_DIRECT_DOWNLOAD', '1') != '0'
 
 
 def repo_base() -> Path:
@@ -269,7 +275,7 @@ class Kuru:
             raise RuntimeError('KUMO_SITE_USER / KUMO_SITE_PASS missing in .env')
         r = self._session.post(
             f'{self.base}/api/login', json={'username': user, 'password': pw},
-            headers={'origin': self.base, 'referer': self.base + '/', 'user-agent': 'helperilla/5.0'}, timeout=30,
+            headers={'origin': self.base, 'referer': self.base + '/', 'user-agent': 'Mozilla/5.0'}, timeout=30,
         )
         r.raise_for_status()
         d = r.json()
@@ -279,7 +285,7 @@ class Kuru:
         return self._token
 
     def headers(self, json_ct: bool = False, auth: bool = False) -> dict:
-        h = {'accept': 'application/json', 'user-agent': 'helperilla/5.0', 'referer': self.base + '/', 'origin': self.base}
+        h = {'accept': 'application/json', 'user-agent': 'Mozilla/5.0', 'referer': self.base + '/', 'origin': self.base}
         if json_ct:
             h['content-type'] = 'application/json'
         if auth:
@@ -302,10 +308,14 @@ class Kuru:
         raise RuntimeError(f'KURU GET {path} failed: {last}')
 
     def chapters(self, source: str, source_id: str) -> list[dict]:
+        if _direct_enabled(source):
+            return source_direct.mangapill_chapters(source_id)
         d = self.get_json(f'/s/{source}/chapters', {'id': source_id, 'cv': 3})
         return d.get('chapters', []) or []
 
     def chapter_pages(self, source: str, chapter_id: str) -> list[str]:
+        if _direct_enabled(source):
+            return source_direct.mangapill_pages(chapter_id)
         d = self.get_json(f'/s/{source}/pages', {'id': chapter_id, 'cv': 3})
         return d.get('pages', []) or []
 
@@ -314,12 +324,14 @@ class Kuru:
         return self.get_json(f'/s/{source}/text', {'id': chapter_id, 'cv': 3}, auth=True, timeout=60)
 
     def img(self, source: str, url: str, timeout: int = 90) -> bytes:
+        if _direct_enabled(source) and str(url).lower().startswith(('http://', 'https://')):
+            return source_direct.direct_image(source, url, timeout=min(timeout, 90))
         last = None
         for attempt in range(4):
             try:
                 r = self._session.get(
                     f'{self.base}/img', params={'s': source, 'u': url},
-                    headers={'user-agent': 'helperilla/5.0', 'referer': self.base + '/'}, timeout=timeout,
+                    headers={'user-agent': 'Mozilla/5.0', 'referer': self.base + '/'}, timeout=timeout,
                 )
                 if r.status_code != 200:
                     raise RuntimeError(f'HTTP {r.status_code}')

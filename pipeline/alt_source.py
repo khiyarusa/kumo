@@ -19,7 +19,7 @@ from pathlib import Path
 from common import Kuru, Paths, Series, load_env, log, now_iso, write_json_atomic
 import vlm_ocr
 
-UA = ('helperilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
+UA = ('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
       'Chrome/124.0 Safari/537.36')
 AD_RE = re.compile(r'READ\s+CHAPTER\s+HER|READ\s+HERE|ULTMANGA\.COM', re.I)
 IMG_RE = re.compile(r'https://img\d*\.manhwa18\.cc/uploads/[^"\'\s<>\\]+?\.(?:jpg|jpeg|png|webp)', re.I)
@@ -166,8 +166,8 @@ def run_alt_extract(series: Series, paths: Paths, key: str, kuru: Kuru, tag: str
         yoff.append(yoff[-1] + h)
     total_h = yoff[-1]
     ex_cfg = series.extraction
-    band_h = int(ex_cfg.get('ocr_band_height', 8500))
-    step = int(ex_cfg.get('ocr_band_step', 5500))
+    band_h = int(os.environ.get('KUMO_OCR_BAND_HEIGHT') or ex_cfg.get('ocr_band_height', 8500))
+    step = int(os.environ.get('KUMO_OCR_BAND_STEP') or ex_cfg.get('ocr_band_step', 5500))
     if total_h <= band_h:
         bands = [(0, total_h)]
     else:
@@ -214,7 +214,8 @@ def run_alt_extract(series: Series, paths: Paths, key: str, kuru: Kuru, tag: str
     log(tag, f'ch{key}: fallback {len(band_imgs)} OCR band(s) from {len(dims)} slice(s) (W={W}, H={total_h})')
 
     conc_ocr = int(os.environ.get('KUMO_OCR_CONCURRENCY') or ex_cfg.get('ocr_concurrency', 4))
-    kuru.login()
+    if not vlm_ocr.enabled():
+        kuru.login()
 
     vlm_env = load_env(series.base)
 

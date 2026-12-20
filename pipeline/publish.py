@@ -151,19 +151,20 @@ def main() -> None:
         message_id = entry['db_message_id']
         file_id = entry.get('file_id')
     else:
+        old_mid = None
         if existing and args.replace and existing.get('db_message_id'):
-            old_mid = existing['db_message_id']
+            old_mid = int(existing['db_message_id'])
             log('P', f'ch{key}: replacing old Telegram message {old_mid}')
-            s['chapters'] = [c for c in s.get('chapters', []) if c is not existing]
-            write_json_atomic(paths.index, idx)
-            ok = tg_delete_message(tg_api, chat_id, int(old_mid))
-            log('P', f'ch{key}: delete old message {old_mid}: ok={ok}')
         log('P', f'ch{key}: uploading {pdf.name} ({pdf.stat().st_size} bytes)')
         msg = tg_send_document(tg_api, chat_id, pdf, caption)
         message_id = int(msg['message_id'])
         doc = msg.get('document') or {}
         file_id = doc.get('file_id')
         log('P', f'ch{key}: Telegram message_id={message_id} file_id={(file_id or "")[:24]}...')
+        if old_mid and old_mid != message_id:
+            # delete the superseded upload only after the replacement succeeded
+            ok = tg_delete_message(tg_api, chat_id, old_mid)
+            log('P', f'ch{key}: delete old message {old_mid}: ok={ok}')
 
     entry = {
         'number': num,

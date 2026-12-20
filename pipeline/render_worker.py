@@ -74,6 +74,7 @@ def render_home(series, paths: Paths, slot: int) -> Path:
     render_opts = series.data.get('render') or {}
     if isinstance(render_opts, dict) and render_opts:
         patch_toml_section(cfg, 'render', render_opts)
+    patch_toml_section(cfg, 'style', {'auto_shorten': False})
     if not (home / 'tm.json').exists():
         (home / 'tm.json').write_text('[]\n')
     return home
@@ -155,7 +156,7 @@ def process_render(series, paths: Paths, key: str, slot: int, quality: str, floo
     qa_ext = read_json(kd / 'qa.json', {}) or {}
     counts = qa_ext.get('by_kind', {}) or {}
     blocking_qa = {k: v for k, v in counts.items() if k != 'duplicate'}
-    qa_bad = qa_rem > 0 and (bool(blocking_qa) or not counts)
+    qa_bad = bool(blocking_qa) or (qa_rem > 0 and not (kd / "qa.json").exists())
     if qa_bad or min_font < floor:
         meta = {'at': now_iso(), 'min_font': min_font, 'qa_remaining': qa_rem,
                 'qa_blocking': blocking_qa, 'shortened': rep.get('shortened'),

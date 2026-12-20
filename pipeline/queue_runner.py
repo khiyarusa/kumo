@@ -73,6 +73,24 @@ def stop_unit(unit: str):
     sh(['systemctl', '--user', 'stop', unit], timeout=20)
 
 
+OFFLOAD_UNITS = (
+    'kumo-offload.service',
+    'kumo-offload-tbate.service',
+    'kumo-offload-jjk.service',
+    'kumo-offload-chainsaw-man.service',
+    'kumo-offload-solo-leveling.service',
+)
+
+
+def stop_stale_offloads(keep_unit: str) -> None:
+    units = ' '.join(u for u in OFFLOAD_UNITS if u != keep_unit)
+    cmd = (f'export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user stop {units} 2>/dev/null || true')
+    ssh = globals().get('OFFLOAD_SSH') or globals().get('APP01') or ''
+    rc, _ = sh(f'{ssh} {json.dumps(cmd)}', timeout=40)
+    if rc == 0:
+        log('Q', f'offload helper: stale OCR units stopped (kept {keep_unit})')
+
+
 def start_series(sid: str) -> bool:
     load_series(sid)  # raises if config missing
     work = BASE / 'work' / sid
@@ -86,6 +104,7 @@ def start_series(sid: str) -> bool:
             ok = False
         else:
             log('Q', f'{sid}: started {unit}')
+    stop_stale_offloads(f'kumo-offload-{sid}.service')
     restart_offload(sid)
     return ok
 

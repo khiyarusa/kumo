@@ -67,9 +67,34 @@ def filter_and_dedupe(raw_items: list[dict], page_h: int = 0, tag: str = '', ser
         if ra != rb:
             parent[rb] = ra
 
+    def norm_key(t: str) -> str:
+        return re.sub(r'[^a-z0-9]+', ' ', (t or '').lower()).strip()
+
+    def same_bubble(a: dict, b: dict) -> bool:
+        ba, bb = a['box'], b['box']
+        if overlap_ratio(ba, bb) > 0.5:
+            return True
+        # VLM/OCR readings of the same bubble from overlapping bands can be shifted vertically
+        # (boxes barely overlap) or differ slightly in size, but keep the same text and share
+        # the horizontal span. Merge those, keeping far-apart genuine repeats separate.
+        ka, kb = norm_key(a['s']), norm_key(b['s'])
+        if not ka or ka != kb:
+            return False
+        ix = min(ba[2], bb[2]) - max(ba[0], bb[0])
+        wa, wb = ba[2] - ba[0], bb[2] - bb[0]
+        ha, hb = ba[3] - ba[1], bb[3] - bb[1]
+        if ix <= 0.5 * min(wa, wb):
+            return False
+        gap = max(0.0, max(ba[1], bb[1]) - min(ba[3], bb[3]))
+        dy = abs((ba[1] + ba[3]) / 2 - (bb[1] + bb[3]) / 2)
+        mh = max(ha, hb)
+        if len(ka) >= 6:
+            return gap <= 1.3 * mh and dy <= 2.2 * mh
+        return gap <= 0.45 * mh and dy <= 0.9 * mh
+
     for i in range(n):
         for j in range(i + 1, n):
-            if overlap_ratio(kept[i]['box'], kept[j]['box']) > 0.5:
+            if same_bubble(kept[i], kept[j]):
                 union(i, j)
     groups: dict[int, list[dict]] = {}
     for i, it in enumerate(kept):

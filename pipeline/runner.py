@@ -634,7 +634,7 @@ def renderer_worker(wid: int):
             qa_ext = read_json(kd / 'qa.json', {}) or {}
             counts = qa_ext.get('by_kind', {}) or {}
             blocking_qa = {k: v for k, v in counts.items() if k != 'duplicate'}
-            qa_bad = qa_rem > 0 and (bool(blocking_qa) or not counts)
+            qa_bad = bool(blocking_qa) or (qa_rem > 0 and not (kd / "qa.json").exists())
             if qa_bad or min_font < MIN_FONT_FLOOR:
                 meta = {'at': now_iso(), 'min_font': min_font, 'qa_remaining': qa_rem,
                         'qa_blocking': blocking_qa, 'shortened': rep.get('shortened'), 'bubbles': rep.get('bubbles')}

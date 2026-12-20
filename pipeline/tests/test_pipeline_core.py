@@ -11,6 +11,9 @@ from common import (Series, archive_label, archive_pdf_rel, chapter_list_ordered
                     patch_toml_section)
 from alt_source import looks_placeholder
 from filters import combine_text, should_skip
+from prepare_comic import filter_and_dedupe
+import source_direct
+from unittest import mock
 
 
 class ChapterKeyTests(unittest.TestCase):
@@ -112,3 +115,64 @@ class AltSourceAndDelegationTests(unittest.TestCase):
             patch_toml_section(p, 'render', {'style_preset': 'literary'})
             self.assertIn('style_preset = "literary"', p.read_text())
             self.assertEqual(p.read_text().count('style_preset'), 1)
+
+
+class DirectSourceTests(unittest.TestCase):
+    class _Resp:
+        def __init__(self, text='', content=b''):
+            self.text = text
+            self.content = content
+
+    def test_mangapill_chapters_parse(self):
+        html = (
+            '<a href="/chapters/2085-10271500/jujutsu-kaisen-chapter-271.5" title=" Chapter 271.5">Chapter 271.5</a>'
+            '<a href="/chapters/2085-10002000/jujutsu-kaisen-chapter-2" title=" Chapter 2">Chapter 2</a>'
+            '<a href="/chapters/2085-10001000/jujutsu-kaisen-chapter-1" title=" Chapter 1">Chapter 1</a>'
+        )
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(html)):
+            chs = source_direct.mangapill_chapters('2085/jujutsu-kaisen')
+        self.assertEqual([c['num'] for c in chs], [271.5, 2, 1])
+        self.assertEqual(chs[1]['id'], '/chapters/2085-10002000/jujutsu-kaisen-chapter-2')
+        self.assertEqual(chs[0]['label'], 'Chapter 271.5')
+
+    def test_mangapill_pages_and_image_download(self):
+        html = (
+            '<img class="js-page" data-src="https://cdn.example/p/1.jpg" />'
+            '<img class="js-page" data-src="https://cdn.example/p/2.jpg" />'
+        )
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(html)) as g:
+            pages = source_direct.mangapill_pages('/chapters/2085-10002000/jujutsu-kaisen-chapter-2')
+        self.assertEqual(pages, ['https://cdn.example/p/1.jpg', 'https://cdn.example/p/2.jpg'])
+        self.assertTrue(g.call_args.args[1].startswith('https://mangapill.com/chapters/'))
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(content=b'\xff\xd8\xff' + b'0' * 500)) as g2:
+            data = source_direct.direct_image('mangapill', 'https://cdn.example/p/1.jpg')
+        self.assertEqual(len(data), 503)
+        self.assertEqual(g2.call_args.kwargs.get('referer'), 'https://mangapill.com/')
+
+    def test_direct_source_only_mangapill(self):
+        from common import _direct_enabled
+        self.assertTrue(_direct_enabled('mangapill'))
+        self.assertFalse(_direct_enabled('thunderscans'))
+
+
+class DedupeAndCreditTests(unittest.TestCase):
+    def test_shifted_duplicate_bubbles_merge(self):
+        # VLM bands can report the same small narration line slightly shifted vertically
+        items = [
+            {'k': 'free', 's': 'Did she say he came out of the captain tent?', 'box': [62, 6964, 217, 7123]},
+            {'k': 'free', 's': 'Did she say he came out of the captain tent?', 'box': [60, 7273, 217, 7482]},
+            {'k': 'bubble', 's': 'I SEE BASIC RESPECT DOESN\'T RUN IN THE LEYWIN FAMILY.', 'box': [230, 7640, 705, 8042]},
+            {'k': 'bubble', 's': 'I SEE BASIC RESPECT DOESN\'T RUN IN THE LEYWIN FAMILY.', 'box': [329, 9710, 874, 10186]},
+        ]
+        kept, _ = filter_and_dedupe(items, page_h=11844, series_title='The Beginning After The End')
+        texts = [x['s'] for x in kept]
+        self.assertEqual(texts.count('Did she say he came out of the captain tent?'), 1)
+        # far-apart repeated line (genuine comedic repetition) must survive twice
+        self.assertEqual(texts.count("I SEE BASIC RESPECT DOESN'T RUN IN THE LEYWIN FAMILY."), 2)
+
+    def test_extra_scanlation_credits_filtered(self):
+        for t in ['Color by: Pepper, ToT QC by: D-Lan', 'Editors: Someone', 'Designers: Team',
+                  'Production Managers Bri Nivins', 'TO SUPPORT US IN CONTINUING TO PUBLISH MORE AMAZING SERIES']:
+            self.assertEqual(should_skip(t, 'bubble', {'k': 'bubble', 's': t}, (100, 100, 700, 150), 9000), 'credit', t)
+        self.assertIsNone(should_skip('The editor is waiting for you outside.', 'bubble', {'k': 'bubble'}, (100, 100, 500, 180), 9000))
+
