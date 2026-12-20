@@ -316,6 +316,9 @@ def worker_home(series, paths: Paths, slot: int) -> Path:
             if (master / fn).exists():
                 shutil.copy2(master / fn, home / fn)
         marker.write_text(series.id)
+    elif (master / 'config.toml').exists():
+        # keep typography/AI settings in sync with the master config (e.g. disable_thinking)
+        shutil.copy2(master / 'config.toml', home / 'config.toml')
     return home
 
 

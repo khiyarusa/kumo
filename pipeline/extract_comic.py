@@ -136,13 +136,28 @@ def main() -> None:
             stem = raw_dir / f'{i + 1:03d}'
             futs[ex.submit(download_one, kuru, series.source, url, stem)] = i
         results = [None] * len(pages)
+        dl_error = None
         for f in concurrent.futures.as_completed(futs):
             i = futs[f]
             try:
                 p, w, h = f.result()
             except Exception as e:  # noqa: BLE001
-                raise SystemExit(f'ch{key}: page {i + 1} download failed: {e}')
+                dl_error = f'page {i + 1} download failed: {e}'
+                continue
             results[i] = (p, w, h)
+        if dl_error:
+            # A single dead/1x1/corrupt source page must not kill the whole chapter: when the
+            # series defines a fallback provider, transparently extract the real chapter there.
+            if series.data.get('fallback'):
+                log('E', f'ch{key}: primary source failed ({dl_error}) — using fallback source')
+                for fn in ('extract.json', 'extract.ok'):
+                    try:
+                        (work / fn).unlink()
+                    except FileNotFoundError:
+                        pass
+                run_alt_extract(series, paths, key, kuru, tag='E')
+                return
+            raise SystemExit(f'ch{key}: {dl_error}')
             if (i + 1) % 10 == 0 or len(raw_files) == 0:
                 pass
         for i, (p, w, h) in enumerate(results):

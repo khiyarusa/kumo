@@ -86,7 +86,8 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
   workers). Moz-rendered chapters arrive with `render.done`; the publisher stays strictly ordered.
 - `fallback`: optional alternate provider for placeholder chapters, e.g.
   `{"provider": "manhwa18", "series_url": "https://manhwa18.cc/webtoon/...", "referer": "https://manhwa18.cc/"}`.
-  `extract_comic.py` detects ad-only card pages automatically and runs `alt_source.py` instead.
+  `extract_comic.py` detects ad-only card pages or a dead/1×1/corrupt primary page automatically and
+  runs `alt_source.py` instead (the failed chapter is retried by the offload worker).
 
 ## How extraction works
 
