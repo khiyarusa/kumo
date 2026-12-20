@@ -73,7 +73,8 @@ def _download(session, url: str, dest: Path, referer: str) -> Path:
     import io
     from PIL import Image
     last = None
-    for attempt in range(3):
+    # The fallback CDN occasionally answers 500 under burst load; retry patiently with backoff.
+    for attempt in range(7):
         try:
             r = session.get(url, timeout=90, headers={'user-agent': UA, 'referer': referer})
             r.raise_for_status()
@@ -88,7 +89,7 @@ def _download(session, url: str, dest: Path, referer: str) -> Path:
             return dest
         except Exception as e:  # noqa: BLE001
             last = e
-            time.sleep(1.5 * (attempt + 1))
+            time.sleep(min(20.0, 1.5 * (attempt + 1) * (attempt + 1)))
     raise RuntimeError(f'fallback image download failed ({url}): {last}')
 
 
@@ -116,7 +117,7 @@ def run_alt_extract(series: Series, paths: Paths, key: str, kuru: Kuru, tag: str
     orig_dir = raw_dir / '_alt_src'
     orig_dir.mkdir(parents=True, exist_ok=True)
     orig_paths: list[Path | None] = [None] * len(urls)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
         futs = {ex.submit(_download, session, u, orig_dir / f'{i + 1:03d}.img', referer): i
                 for i, u in enumerate(urls)}
         for f in concurrent.futures.as_completed(futs):

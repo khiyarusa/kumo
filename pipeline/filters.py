@@ -86,7 +86,7 @@ CREDIT_RE = re.compile(
     r'LOOKING\s+FOR\s+(?:KOREAN|JAPANESE|CHINESE)?\s*(?:TRANSLAT|TYPESET|REDRAW)|'
     r'COMIC\s+ARTIST|\bCOLORIST\b|QUALITY\s+CONTROL|STAY\s+TUNED|'
     r'UPDATES?\s+\d+\s+TIMES(?:\s+A\s+MONTH)?|\bFUYUKI\d*\b|\bISSATSU\b|'
-    r'KISAI\s+ENTERTAINMENT|\bREAD\s+ONLINE\b|\b[A-Z0-9][A-Z0-9-]{1,}\.(?:IO|COM|NET|ORG|XYZ|ME|TO|CC|TV|APP|INFO|SITE|ONLINE)\b)',
+    r'KISAI\s+ENTERTAINMENT|\bREAD\s+ONLINE\b|STORYBOARD|STORY\s+BOARD|@[A-Za-z0-9_]{3,}\b|\b[A-Z0-9][A-Z0-9-]{1,}\.(?:IO|COM|NET|ORG|XYZ|ME|TO|CC|TV|APP|INFO|SITE|ONLINE)\b)',
     re.I,
 )
 FREE_META_RE = re.compile(
@@ -156,6 +156,10 @@ def should_skip(s, k, item, box_abs, page_h=0):
     core = re.sub(r'[.!\s♡♥]+$', '', up)
     system = is_system_item(raw, k)
     if CREDIT_RE.search(raw):
+        return 'credit'
+    # Staff/credit blocks with several roles (e.g. "STORYBOARD ARTIST / COLORING ASSISTANTS / 3D ...")
+    staff_roles = re.findall(r'ASSISTANT|STORYBOARD|COLORING|COLOURING|LINING|ARTIST|DIRECTOR|PRODUCER|EDITOR|DESIGNER|3D', raw, re.I)
+    if len(staff_roles) >= 2 and raw.count('/') >= 2:
         return 'credit'
     if k != 'bubble' and is_sfx_text(raw, k):
         return 'sfx'

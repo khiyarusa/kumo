@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.4 — 2026-12-20
+
+- **Glossary QA ignores optional Persian diacritics/tatweel**: source-level ZWNJ/space folding now also strips Arabic harakat, superscript alef and tatweel, so «اِلی» satisfies the glossary term «الی» (fixes a false `glossary_missing` block on TBATE ch174). Adds a regression test; 58 Rust tests pass.
+
+
 ## v0.8.3 — 2026-12-20
 
 - **Disable hidden reasoning tokens for thinking-capable models** (`[ai] disable_thinking = true`): tokenrouter's DeepSeek V4.1 Flash free model was spending most of its output budget on hidden `reasoning_content` (e.g. 70 of 82 tokens on a one-line prompt), causing minutes of latency and rate limiting per chapter. KUMO now sends `"thinking": {"type": "disabled"}` when configured (with automatic retry without the field if a server rejects it with HTTP 400). Tiny-prompt test: 20.6s / 82 tokens → 4.3s / 9 tokens. Combined with v0.8.2 cross-page batching this cuts translation time without changing the model, ultra quality passes, glossary or story bible.

@@ -69,9 +69,16 @@ fn norm_compare(s: &str) -> String {
         .to_string()
 }
 
-/// Compact form-insensitive text for glossary matching (ZWNJ/space variants collapse).
+/// Compact form-insensitive text for glossary matching (ZWNJ/space variants collapse and
+/// optional Arabic diacritics/tatweel are ignored so «اِلی» matches «الی»).
 fn loose(s: &str) -> String {
-    collapse_ws(&s.replace('\u{200c}', " ")).to_lowercase()
+    let cleaned: String = s
+        .chars()
+        .filter(|c| {
+            !(('\u{064B}'..='\u{0652}').contains(c) || *c == '\u{0670}' || *c == '\u{0640}')
+        })
+        .collect();
+    collapse_ws(&cleaned.replace('\u{200c}', " ")).to_lowercase()
 }
 
 /// True when a multi-word glossary target appears in the translation allowing a few intervening
@@ -761,6 +768,18 @@ mod tests {
         assert!(check_bubbles(&bad2, &cfg2)
             .iter()
             .any(|i| i.kind == "glossary_missing"));
+    }
+
+    #[test]
+    fn glossary_target_ignores_optional_diacritics() {
+        let mut cfg = Config::default();
+        cfg.style.glossary.insert("Ellie".into(), "الی".into());
+        let b = vec![bubble("HUH? E-ELLIE?!", "ها؟ اِ... اِلی؟!", "speech")];
+        assert!(
+            check_bubbles(&b, &cfg).is_empty(),
+            "{:?}",
+            check_bubbles(&b, &cfg)
+        );
     }
 
     #[test]
