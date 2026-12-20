@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.7 — 2026-12-20
+
+- **Number QA accepts Persian number words**: small source numbers may be rendered as natural Persian cardinals/ordinals («2ND DIVISION» → «لشکر دوم»، «3» → «سه») without triggering a false `numbers_missing`; digits remain accepted and genuinely dropped numbers still fail. Adds regression test; 59 Rust tests pass.
+
+
 ## v0.8.6 — 2026-12-20
 
 - **Bubble-cleaning pass cascade fix (render speedup)**: light-paper bubbles now stop the threshold cascade as soon as the strictest pass yields a qualifying glyph core (the residual paper-deviation pass already cleans the entire bubble interior in the cleanup zone, so lower-threshold passes were pure wasted CPU); dark/glowing bubbles keep the solid-core requirement. 58 Rust tests pass.

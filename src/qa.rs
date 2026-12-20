@@ -156,6 +156,45 @@ fn glossary_target_present(tr_loose: &str, dst_loose: &str) -> bool {
     true
 }
 
+/// Persian cardinal/ordinal words for small numbers, so "2ND DIVISION" -> «لشکر دوم»
+/// is accepted as preserving the number 2 instead of demanding a literal digit.
+fn fa_number_words(token: &str) -> &'static [&'static str] {
+    match token {
+        "0" => &["صفر"],
+        "1" => &["یک", "اول", "یکم", "نخست", "نخستین"],
+        "2" => &["دو", "دوم", "دومین"],
+        "3" => &["سه", "سوم", "سومین"],
+        "4" => &["چهار", "چهارم", "چهارمین"],
+        "5" => &["پنج", "پنجم", "پنجمین"],
+        "6" => &["شش", "ششم", "ششمین"],
+        "7" => &["هفت", "هفتم", "هفتمین"],
+        "8" => &["هشت", "هشتم", "هشتمین"],
+        "9" => &["نه", "نهم", "نهمین"],
+        "10" => &["ده", "دهم", "دهمین"],
+        "11" => &["یازده", "یازدهم"],
+        "12" => &["دوازده", "دوازدهم"],
+        "20" => &["بیست", "بیستم"],
+        "30" => &["سی", "سی‌ام", "سیم"],
+        "100" => &["صد", "صدم"],
+        "1000" => &["هزار", "هزارم"],
+        _ => &[],
+    }
+}
+
+fn contains_fa_number_word(tr: &str, num: &str) -> bool {
+    let words = fa_number_words(num);
+    if words.is_empty() {
+        return false;
+    }
+    let tokens: Vec<String> = tr
+        .replace(['\u{200c}', '\u{200f}', '\u{200e}'], " ")
+        .split(|c: char| !c.is_alphanumeric())
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    tokens.iter().any(|t| words.iter().any(|w| t == w))
+}
+
 /// Case-insensitive check that `term` appears in `hay`; ASCII edges respect word boundaries so
 /// "guard" does not match "guardian".
 fn contains_source_term(hay: &str, term: &str) -> bool {
@@ -317,7 +356,9 @@ pub fn check_bubbles_with(
                     let tr_nums = numbers_in(tr);
                     let mut missing: Vec<String> = src_nums
                         .into_iter()
-                        .filter(|n| !tr_nums.iter().any(|t| t == n))
+                        .filter(|n| {
+                            !tr_nums.iter().any(|t| t == n) && !contains_fa_number_word(tr, n)
+                        })
                         .collect();
                     missing.sort();
                     missing.dedup();
@@ -780,6 +821,29 @@ mod tests {
             "{:?}",
             check_bubbles(&b, &cfg)
         );
+    }
+
+    #[test]
+    fn persian_number_words_satisfy_number_qa() {
+        let cfg = Config::default();
+        let ok = vec![bubble(
+            "...CAPTAIN JARNAS AUDDYR, OF THE 2ND DIVISION.",
+            "...سروان جارناس اودیر، از لشکر دوم.",
+            "speech",
+        )];
+        assert!(
+            check_bubbles(&ok, &cfg).is_empty(),
+            "{:?}",
+            check_bubbles(&ok, &cfg)
+        );
+        let bad = vec![bubble(
+            "There are 7 doors here.",
+            "اینجا چند تا در هست.",
+            "speech",
+        )];
+        assert!(check_bubbles(&bad, &cfg)
+            .iter()
+            .any(|i| i.kind == "numbers_missing"));
     }
 
     #[test]
