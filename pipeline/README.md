@@ -16,12 +16,18 @@ pipeline/
   common.py                  config loader, KURU client, chapter keys/order helpers
   filters.py                 credits/SFX/meta/hallucination filters + text merge helpers
   extract_comic.py           comic/manga/manhwa extractor (full pages or sliced sources)
+  alt_source.py              fallback extractor for chapters replaced by ad placeholders (manhwa18)
+  extract_alt.py             CLI for the fallback extractor / manual chapter repair
   prepare_comic.py           KUMO input builder (slice stitching + OCR band voting + filters)
   extract_novel.py           novel chapter extractor (KURU novel source or local chapter files)
   runner.py                  parallel run orchestrator (extract/translate/render/publish)
   publish.py                 Telegram + D1 + index.json + GitHub archive publisher
-  offload_worker.py          bounded remote OCR/prepare worker (e.g. app-01)
-  app01_pull.py              pulls completed prepared chapters to the main host
+  offload_worker.py          bounded remote OCR/prepare worker (app-01 or Moz; --reverse/--sync-catcher)
+  app01_pull.py              pulls completed prepared chapters from app-01 to the main host
+  moz_sync.py                SSH/tar push/pull helpers for the Moz helper server
+  moz_worker.py              Moz roles: descending extraction + delegated odd-chapter translate/render
+  queue_runner.py            automatic next-series orchestrator (catcher-proud)
+  queue.json                 series queue order, e.g. ["tbate", "jjk", "chainsaw-man"]
   tests/                     offline unit tests
 ```
 
@@ -71,6 +77,13 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
   source or `local_chapters_dir` (a folder of `.txt/.md/.html/.epub` chapters sorted naturally).
 - `extraction.mode`: `auto` (default: detected per chapter), `slices`, or `full`.
 - `extraction.ocr_band_height` / `ocr_band_step`: band geometry for sliced sources (defaults 8500 / 5500).
+- `render`: KUMO `[render]` overrides patched into the per-series home config (`style_preset`
+  `manhwa`/`manga`/`literary`, `auto_condense`, `max_lines_normal`).
+- `delegation`: `odd` (or `even`) delegates those chapters to the Moz translate+render worker;
+  the main host runner only translates/renders even chapters and publisher stays strictly ordered.
+- `fallback`: optional alternate provider for placeholder chapters, e.g.
+  `{"provider": "manhwa18", "series_url": "https://manhwa18.cc/webtoon/...", "referer": "https://manhwa18.cc/"}`.
+  `extract_comic.py` detects ad-only card pages automatically and runs `alt_source.py` instead.
 
 ## How extraction works
 
@@ -136,6 +149,34 @@ Recommended systemd user units:
 - main host `kumo-tbate-pull.service`: `MemoryMax=64M`.
 - main host `kumo-tbate.service`: `MemoryMax=700M`, `MemoryHigh=600M`, `MemorySwapMax=384M`,
   `CPUQuota=140%`, `Nice=10`.
+
+## Multi-server layout
+
+- **catcher-proud** (main host): `kumo-<series>.service` runner (16 translate workers, renderer,
+  ordered publisher; `MemoryMax=700M`), `kumo-<series>-pull.service` (app-01 puller, 64M), and
+  `kumo-queue.service` queue orchestrator (64M). `queue_runner.py` watches `state.json` and, when
+  the active series reaches `status=finished`, stops its puller and starts the next series' runner,
+  puller and app-01 offload unit automatically.
+- **app-01** (extraction helper, `MemoryMax=950M`): `offload_worker.py --series <id> --workers 2
+  --page-concurrency 4` walks chapters ascending; one pre-created `kumo-offload-<series>.service`
+  per queued series (started by the queue orchestrator).
+- **Moz** (2 vCPU helper, systemd user units with hard caps):
+  - `kumo-moz-extract.service` (`MOZ_EXTRACT_WORKERS=2`, `MOZ_PAGE_CONCURRENCY=2`, `MemoryMax=560M`,
+    `CPUQuota=140%`, `Nice=12`): `moz_worker.py extract` runs `offload_worker --reverse
+    --sync-catcher`, extracting the tail of the active series and pushing prepared chapters
+    atomically to catcher-proud (raw slices never leave Moz).
+  - `kumo-moz-translate.service` (`MOZ_TRANSLATE_WORKERS=3`, `MemoryMax=780M`, `CPUQuota=170%`,
+    `Nice=8`): `moz_worker.py translate` claims odd prepared chapters on catcher-proud
+    (`work/<series>/moz_claims/ch<key>` with 45-min stale-claim TTL), pulls them, translates with
+    Moz's own OpenCode tokenrouter key (read at runtime from the local OpenCode config, never
+    printed or committed), runs QA, renders, appends the end page and pushes PDF + markers back
+    (`render.done` written last atomically).
+  - Both Moz roles follow `queue.json` and switch to the next series when the active series'
+    `state.json` on catcher-proud reports `finished`.
+
+Image notes: extension must match real bytes (sources sometimes serve PNG/WebP under `.jpg`
+URLs). `extract_comic.py` sniffs magic bytes and `prepare_comic.py` re-homes/re-encodes pages
+accordingly, verifying the magic before KUMO ever sees the input.
 
 ## Quality gates
 

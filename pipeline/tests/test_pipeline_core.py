@@ -6,8 +6,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from common import (archive_label, archive_pdf_rel, chapter_list_ordered, db_number,
-                    key_from_chapter, key_is_decimal, key_sort_tuple, normalize_key)
+from common import (Series, archive_label, archive_pdf_rel, chapter_list_ordered, db_number,
+                    delegated_key, key_from_chapter, key_is_decimal, key_sort_tuple, normalize_key,
+                    patch_toml_section)
+from alt_source import looks_placeholder
 from filters import combine_text, should_skip
 
 
@@ -59,3 +61,36 @@ class FilterTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class AltSourceAndDelegationTests(unittest.TestCase):
+    def test_placeholder_detection(self):
+        self.assertTrue(looks_placeholder([[500, 600], [500, 600]]))
+        ocr = [{'items': [{'s': 'READ CHAPTER HER :'}, {'s': 'ULTMANGA.COM'}, {'s': 'READ CHAPTER HERE'}]}]
+        self.assertTrue(looks_placeholder([[825, 1200]], ocr_results=ocr))
+        real = [{'items': [{'s': 'Good morning!'}, {'s': 'Where are we going?'}, {'s': 'To the guild.'}]}]
+        self.assertFalse(looks_placeholder([[825, 1200]], ocr_results=real))
+        self.assertFalse(looks_placeholder([[825, 12000]]))
+
+    def test_delegated_key_odd_even(self):
+        s = Series(base=Path('/tmp'), data={'id': 'x', 'kind': 'comic', 'title_en': 'X', 'source': 's',
+                                            'source_id': 'i', 'delegation': 'odd'}, dir=Path('/tmp'))
+        self.assertTrue(delegated_key(s, '1'))
+        self.assertFalse(delegated_key(s, '2'))
+        self.assertTrue(delegated_key(s, '175.10'))
+        s.data['delegation'] = 'none'
+        self.assertFalse(delegated_key(s, '3'))
+
+    def test_patch_toml_section(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'config.toml'
+            p.write_text('[general]\ntarget_language = "fa"\n\n[render]\nquality = 92\nmax_width = 540\n')
+            patch_toml_section(p, 'render', {'style_preset': 'manga', 'auto_condense': True, 'max_lines_normal': 8})
+            txt = p.read_text()
+            self.assertIn('style_preset = "manga"', txt)
+            self.assertIn('auto_condense = true', txt)
+            self.assertIn('max_lines_normal = 8', txt)
+            self.assertIn('quality = 92', txt)
+            patch_toml_section(p, 'render', {'style_preset': 'literary'})
+            self.assertIn('style_preset = "literary"', p.read_text())
+            self.assertEqual(p.read_text().count('style_preset'), 1)

@@ -131,11 +131,24 @@ def prepare_full(series, paths: Paths, key: str, data: dict, inp: Path, kd: Path
         for k, v in st.items():
             stats_all[k] = stats_all.get(k, 0) + v
         stem = f'{i + 1:03d}'
-        ext = raw.suffix.lower() or '.jpg'
-        if ext == '.jpeg':
-            ext = '.jpg'
-        dst = inp / f'{stem}{ext}'
-        shutil.copy2(raw, dst)
+        # Extension MUST match the real image encoding: KUMO decodes by extension, while some
+        # sources serve PNG/WebP bytes under .jpg URLs (Pillow sniffs, the Rust decoder does not).
+        fmt = (im.format or '').upper()
+        ext = {'JPEG': '.jpg', 'PNG': '.png', 'WEBP': '.webp'}.get(fmt)
+        if ext:
+            dst = inp / f'{stem}{ext}'
+            shutil.copy2(raw, dst)
+        else:
+            dst = inp / f'{stem}.jpg'
+            im.convert('RGB').save(dst, 'JPEG', quality=95, subsampling=0)
+        # validate the written input image is decodable by a strict decoder
+        with open(dst, 'rb') as fh:
+            head = fh.read(12)
+        ok_magic = ((dst.suffix == '.jpg' and head[:3] == b'\xff\xd8\xff')
+                    or (dst.suffix == '.png' and head[:8] == b'\x89PNG\r\n\x1a\n')
+                    or (dst.suffix == '.webp' and head[:4] == b'RIFF' and head[8:12] == b'WEBP'))
+        if not ok_magic:
+            raise RuntimeError(f'input image {dst.name} magic/extension mismatch after prepare')
         bubbles = []
         for b in kept:
             nb = bbox_norm(b['box'], w, h)

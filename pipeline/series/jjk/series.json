@@ -1,0 +1,39 @@
+{
+  "id": "jjk",
+  "kind": "comic",
+  "type": "Manga",
+  "title_en": "Jujutsu Kaisen",
+  "title_fa": "جوجوتسو کایسن",
+  "aliases": [
+    "Jujutsu Kaisen",
+    "JJK",
+    "جوجوتسو کایسن",
+    "ساحران جوجوتسو"
+  ],
+  "status": "Completed",
+  "total_chapters": 277,
+  "hashtag": "#JJK",
+  "caption_template": "#JJK #Chapter_{label}\nJujutsu Kaisen — Chapter {label}",
+  "folder": "Jujutsu Kaisen",
+  "source": "mangapill",
+  "source_id": "2085/jujutsu-kaisen",
+  "glossary": "glossary.toml",
+  "bible": "story-bible.md",
+  "series_name": "Jujutsu Kaisen",
+  "translator": "KUMO Studio (v0.8.0 ultra)",
+  "delegation": "odd",
+  "extraction": {
+    "mode": "auto",
+    "ocr_concurrency": 4,
+    "download_concurrency": 6
+  },
+  "translation": {
+    "quality": "ultra",
+    "workers": 16
+  },
+  "render": {
+    "style_preset": "manga",
+    "auto_condense": true,
+    "max_lines_normal": 8
+  }
+}

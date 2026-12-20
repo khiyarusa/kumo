@@ -28,7 +28,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import (Kuru, Paths, key_from_chapter, key_sort_tuple, load_env, load_series,
+from common import (Kuru, Paths, delegated_key, key_from_chapter, key_sort_tuple, load_env, load_series,
                     log, now_iso, patch_toml_section, read_json, series_chapter_list, tail_lines, write_json_atomic)
 
 # --------------------------------------------------------------------------- globals (set in main)
@@ -376,6 +376,8 @@ def claim_translate(wid: str) -> str | None:
                 continue
             if not prepared_ok(key):
                 continue
+            if delegated_key(SERIES, key):
+                continue
             if SERIES.kind == 'comic' and not extract_ok(key):
                 continue
             CLAIMS[key] = wid
@@ -520,6 +522,8 @@ def renderer_loop():
             kd = PATHS.kumo(key)
             if not translate_done(key) or (kd / 'qa_blocked.json').exists():
                 continue
+            # Delegated (odd) chapters are translated AND rendered on Moz. This host may still
+            # render an odd chapter that it translated locally before delegation was enabled.
             if render_done(key) and final_pdf(key).exists():
                 continue
             cand = key

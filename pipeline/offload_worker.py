@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Bounded offload worker: extract + prepare comic chapters on a helper server (e.g. app-01).
+"""Bounded offload worker: extract + prepare comic chapters on a helper server (e.g. app-01 or Moz).
 
 Runs outside the main pipeline host; results are pulled by pipeline/app01_pull.py into the
 main host's per-series work tree. Designed to run under a strict systemd cgroup RAM cap.
+
+With `--sync-catcher` (used on Moz) the worker pushes each prepared chapter directly to
+catcher-proud via SSH/tar (pipeline/moz_sync.py) and cleans up local copies; `--reverse`
+walks chapters from the end of the series so two helpers can meet in the middle.
 """
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import fcntl
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -44,10 +48,18 @@ def main():
     ap.add_argument('--chapters', default='all')
     ap.add_argument('--workers', type=int, default=int(os.environ.get('OFFLOAD_CHAPTER_WORKERS', '2')))
     ap.add_argument('--page-concurrency', type=int, default=int(os.environ.get('OFFLOAD_PAGE_CONCURRENCY', '2')))
+    ap.add_argument('--reverse', action='store_true', help='process chapters from the end of the series')
+    ap.add_argument('--sync-catcher', action='store_true',
+                    help='push prepared chapters directly to catcher-proud and clean up local copies')
+    ap.add_argument('--keep-local', action='store_true', help='keep pushed chapter dirs on this host')
     args = ap.parse_args()
     series = load_series(args.series)
     if series.kind != 'comic':
         raise SystemExit('offload worker currently supports comic-kind series')
+    moz_sync = None
+    if args.sync_catcher:
+        import moz_sync as _ms
+        moz_sync = _ms
     paths = Paths(series)
     work_root = paths.work
     done_dir = work_root / 'done'
@@ -72,23 +84,35 @@ def main():
         raise SystemExit('no chapters for offload worker')
     all_keys = [c['key'] for c in chapters]
     targets = parse_selection(args.chapters, all_keys)
-    queue = [k for k in targets if not (done_dir / f'ch{k}.ok').exists()]
+    if args.reverse:
+        targets = list(reversed(targets))
+    remote_existing: set[str] = set()
+    if moz_sync is not None:
+        remote_existing = moz_sync.remote_existing_keys(series.id)
+        targets = [k for k in targets if k not in remote_existing]
+    queue = [k for k in targets
+             if not (done_dir / f'ch{k}.ok').exists() and k not in remote_existing]
     idx = [0]
     qlock = threading.Lock()
     log('W', f'offload start — series={series.id}, targets={len(targets)}, pending={len(queue)}, '
-             f'chapter_workers={args.workers}, page_concurrency={args.page_concurrency}')
+             f'chapter_workers={args.workers}, page_concurrency={args.page_concurrency}, '
+             f'reverse={args.reverse}, sync_catcher={args.sync_catcher}, already_remote={len(remote_existing)}')
 
-    def run_chapter(key: str) -> bool:
+    def run_chapter(key: str) -> dict | None:
         work = paths.ch(key)
         kd = paths.kumo(key)
         work.mkdir(parents=True, exist_ok=True)
         kd.mkdir(parents=True, exist_ok=True)
         envp = {**os.environ, 'KUMO_BASE': str(paths.base), 'PYTHONUNBUFFERED': '1',
-                'KUMO_EXTRACT_CONCURRENCY': str(args.page_concurrency)}
+                'KUMO_EXTRACT_CONCURRENCY': str(args.page_concurrency),
+                'KUMO_OCR_CONCURRENCY': str(args.page_concurrency)}
         logp = work / 'offload.log'
         with open(logp, 'a', encoding='utf-8') as lf:
             lf.write(f'\n=== offload {now_iso()} ===\n')
             lf.flush()
+            if moz_sync is not None and moz_sync.remote_chapter_exists(series.id, key):
+                log('W', f'ch{key}: already on catcher-proud — skip')
+                return {'skipped': True, 'chapter': key}
             if not ((work / 'extract.ok').exists() and (work / 'extract.json').exists()):
                 log('W', f'ch{key}: extracting')
                 rc = subprocess.run([sys.executable, '-u', str(Path(__file__).parent / 'extract_comic.py'),
@@ -96,7 +120,7 @@ def main():
                                     env=envp, cwd=str(paths.base), stdout=lf, stderr=subprocess.STDOUT).returncode
                 if rc != 0 or not (work / 'extract.json').exists():
                     log('W', f'ch{key}: extract failed rc={rc}')
-                    return False
+                    return None
             log('W', f'ch{key}: preparing')
             rc = subprocess.run([sys.executable, '-u', str(Path(__file__).parent / 'prepare_comic.py'),
                                  '--series', series.id, '--chapter', key, '--force'],
@@ -105,12 +129,33 @@ def main():
             imgs = meta.get('images') or []
             if rc != 0 or not imgs or len(imgs) != int(meta.get('pages') or 0):
                 log('W', f'ch{key}: prepare failed rc={rc}')
-                return False
-            marker = done_dir / f'ch{key}.ok'
-            write_json_atomic(marker, {'chapter': key, 'at': now_iso(), 'pages': meta.get('pages'),
-                                       'bubbles': meta.get('bubbles'), 'mode': meta.get('mode')})
-            log('W', f'ch{key}: DONE pages={meta.get("pages")} bubbles={meta.get("bubbles")} mode={meta.get("mode")}')
-            return True
+                return None
+            return {'chapter': key, 'at': now_iso(), 'pages': meta.get('pages'),
+                    'bubbles': meta.get('bubbles'), 'mode': meta.get('mode')}
+
+    def finish_chapter(key: str, meta: dict, ok: bool):
+        if not ok:
+            return
+        if moz_sync is not None:
+            if not meta.get('skipped'):
+                pushed = False
+                for attempt in range(1, 4):
+                    try:
+                        if moz_sync.push_extracted(series.id, key, paths.mytrans):
+                            pushed = True
+                            break
+                    except Exception as e:  # noqa: BLE001
+                        log('W', f'ch{key}: push error {e}')
+                    time.sleep(5 * attempt)
+                if not pushed:
+                    log('W', f'ch{key}: PUSH FAILED — leaving local copy for retry')
+                    return
+                log('W', f'ch{key}: PUSHED to catcher-proud ({meta.get("pages")} pages / {meta.get("bubbles")} bubbles)')
+                if not args.keep_local:
+                    shutil.rmtree(paths.ch(key), ignore_errors=True)
+        marker = done_dir / f'ch{key}.ok'
+        write_json_atomic(marker, {**meta, 'pushed': bool(moz_sync is not None)})
+        log('W', f'ch{key}: DONE pages={meta.get("pages")} bubbles={meta.get("bubbles")} mode={meta.get("mode")}')
 
     def worker(wid: int):
         while True:
@@ -123,7 +168,9 @@ def main():
                 continue
             for attempt in range(1, 3):
                 try:
-                    if run_chapter(key):
+                    meta = run_chapter(key)
+                    if meta is not None:
+                        finish_chapter(key, meta, True)
                         break
                 except Exception as e:  # noqa: BLE001
                     log('W', f'ch{key}: error {e}')

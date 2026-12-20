@@ -21,6 +21,7 @@
   "bible": "story-bible.md",
   "series_name": "The Beginning After The End",
   "translator": "KUMO Studio (v0.7.2 ultra)",
+  "delegation": "odd",
   "extraction": {
     "mode": "auto",
     "max_page_height": 10500,
@@ -29,11 +30,17 @@
   },
   "translation": {
     "quality": "ultra",
-    "workers": 10
+    "workers": 16
   },
   "render": {
     "style_preset": "manhwa",
     "auto_condense": true,
     "max_lines_normal": 8
+  },
+  "fallback": {
+    "provider": "manhwa18",
+    "series_url": "https://manhwa18.cc/webtoon/the-beginning-after-the-end",
+    "referer": "https://manhwa18.cc/",
+    "slice_height": 1500
   }
 }

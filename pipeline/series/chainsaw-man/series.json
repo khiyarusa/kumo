@@ -1,0 +1,38 @@
+{
+  "id": "chainsaw-man",
+  "kind": "comic",
+  "type": "Manga",
+  "title_en": "Chainsaw Man",
+  "title_fa": "چینساومن",
+  "aliases": [
+    "Chainsaw Man",
+    "چینساومن",
+    "مرد اره‌برقی"
+  ],
+  "status": "Ongoing",
+  "total_chapters": 232,
+  "hashtag": "#ChainsawMan",
+  "caption_template": "#ChainsawMan #Chapter_{label}\nChainsaw Man — Chapter {label}",
+  "folder": "Chainsaw Man",
+  "source": "mangapill",
+  "source_id": "723/chainsaw-man",
+  "glossary": "glossary.toml",
+  "bible": "story-bible.md",
+  "series_name": "Chainsaw Man",
+  "translator": "KUMO Studio (v0.8.0 ultra)",
+  "delegation": "odd",
+  "extraction": {
+    "mode": "auto",
+    "ocr_concurrency": 4,
+    "download_concurrency": 6
+  },
+  "translation": {
+    "quality": "ultra",
+    "workers": 16
+  },
+  "render": {
+    "style_preset": "manga",
+    "auto_condense": true,
+    "max_lines_normal": 8
+  }
+}

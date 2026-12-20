@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import io
+import os
 import statistics
 import sys
 import time
@@ -18,19 +19,23 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from alt_source import looks_placeholder, run_alt_extract
 from common import Kuru, Paths, key_from_chapter, load_env, load_series, log, now_iso, write_json_atomic, read_json
 
 
 def guess_ext(url: str, data: bytes | None = None) -> str:
-    path = url.split('?', 1)[0].lower()
-    for e in ('.webp', '.png', '.jpg', '.jpeg'):
-        if path.endswith(e):
-            return '.jpg' if e == '.jpeg' else e
+    """Detect extension from magic bytes first (sources often serve PNG/WebP under .jpg URLs)."""
     if data:
+        if data[:3] == b'\xff\xd8\xff':
+            return '.jpg'
         if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
             return '.webp'
         if data[:8] == b'\x89PNG\r\n\x1a\n':
             return '.png'
+    path = url.split('?', 1)[0].lower()
+    for e in ('.webp', '.png', '.jpg', '.jpeg'):
+        if path.endswith(e):
+            return '.jpg' if e == '.jpeg' else e
     return '.jpg'
 
 
@@ -43,6 +48,11 @@ def download_one(kuru: Kuru, source: str, url: str, dest_stem: Path, timeout: in
                 im = Image.open(cand)
                 w, h = im.size
                 if w >= 16 and h >= 16:
+                    real = guess_ext('', cand.read_bytes()[:16])
+                    if real != ext:
+                        fixed = dest_stem.with_suffix(real)
+                        cand.replace(fixed)
+                        cand = fixed
                     return cand, w, h
             except Exception:  # noqa: BLE001
                 cand.unlink(missing_ok=True)
@@ -150,7 +160,7 @@ def main() -> None:
     log('E', f'ch{key}: layout={mode} (median page height {med_h:.0f}px)')
 
     # OCR every image/slice
-    conc_ocr = int(series.extraction.get('ocr_concurrency', 4))
+    conc_ocr = int(os.environ.get('KUMO_OCR_CONCURRENCY') or series.extraction.get('ocr_concurrency', 4))
     # ensure logged in once before parallel requests
     kuru.login()
     t_ocr = time.time()
@@ -293,6 +303,19 @@ def main() -> None:
                     log('E', f'ch{key}: OCR {done}/{len(pages)}')
             ocr_results = results
         log('E', f'ch{key}: OCR done in {time.time()-t_ocr:.1f}s, {sum(len(x["items"]) for x in ocr_results)} raw items')
+
+    # Some sources replace older chapters with ad-placeholder cards ("READ CHAPTER HERE").
+    # If configured, transparently pull the real chapter from the fallback provider instead.
+    if looks_placeholder(dims, ocr_results, ocr_bands):
+        if series.data.get('fallback'):
+            log('E', f'ch{key}: placeholder pages detected from {series.source} — using fallback source')
+            for fn in ('kumo/translate.done', 'kumo/translate.log', 'kumo/qa.json', 'kumo/qa_blocked.json'):
+                p2 = work / fn
+                if p2.exists():
+                    p2.unlink()
+            run_alt_extract(series, paths, key, kuru, tag='E')
+            return
+        log('E', f'ch{key}: WARNING placeholder pages detected and no fallback configured')
 
     data = {
         'schema': 2,

@@ -442,3 +442,19 @@ def patch_toml_section(path: Path, section: str, values: dict) -> None:
             lines.insert(ins, f'{k} = {fmt(v)}')
             ins += 1
     path.write_text('\n'.join(lines) + '\n')
+
+
+def delegated_key(series: Series, key: str) -> bool:
+    """Deterministic split for optional remote translation workers (e.g. odd Chapters on Moz)."""
+    spec = str(series.data.get('delegation') or '').strip().lower()
+    if not spec or spec == 'none':
+        return False
+    try:
+        n = int(str(key).split('.', 1)[0])
+    except ValueError:
+        return False
+    if spec == 'odd':
+        return n % 2 == 1
+    if spec == 'even':
+        return n % 2 == 0
+    return False
