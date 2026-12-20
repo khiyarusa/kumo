@@ -22,7 +22,7 @@
   "translator": "KUMO Studio (v0.8.0 ultra)",
   "delegation": "odd",
   "extraction": {
-    "mode": "auto",
+    "mode": "full",
     "ocr_concurrency": 4,
     "download_concurrency": 6
   },
