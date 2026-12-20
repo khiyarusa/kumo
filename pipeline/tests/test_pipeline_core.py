@@ -67,7 +67,10 @@ class AltSourceAndDelegationTests(unittest.TestCase):
     def test_watermark_domains_are_filtered(self):
         for t in ['1STKISSMANGA.IO', '1STKISSMANGA.iO', 'EXAMPLE-SCAN.COM', 'READ AT SITE.XYZ',
                   '@TBATEOFFICIAL',
-                  'MAIN ASSISTANTS / ALKALENZ STORYBOARD ARTIST / HIRATONARI COLORING ASSISTANTS / MIKAGE 3D ASSISTANTS']:
+                  'MAIN ASSISTANTS / ALKALENZ STORYBOARD ARTIST / HIRATONARI COLORING ASSISTANTS / MIKAGE 3D ASSISTANTS',
+                  'READER THAT DOES NOT SUPPORT OUR WEBSITE HAS BEEN DETECTED!', '- THUNDERSCANS TEAM',
+                  'BIT.LY/TBATENOVELPRINT', 'MREADER.CO', 'SEARCH AND READ COMICS ON',
+                  'THE BEGINNING AFTER THE END NOVEL PRINT FOLLOW THE KICKSTART']:
             self.assertEqual(should_skip(t, 'bubble', {'k': 'bubble', 's': t}, (0, 0, 50, 20), 1600), 'credit', t)
         # real dialogue mentioning roles must survive
         self.assertIsNone(should_skip('The artist and the director are here, said the assistant.',

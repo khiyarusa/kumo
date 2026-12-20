@@ -507,6 +507,61 @@ def append_endpage(final: Path):
     os.replace(tmp, final)
 
 
+RENDER_CLAIM_TTL = 2700
+
+
+def _render_claims_dir() -> Path:
+    return PATHS.work / 'render_claims'
+
+
+def _render_claim_marker(key: str) -> Path:
+    return _render_claims_dir() / f'ch{key}'
+
+
+def cleanup_stale_render_claims():
+    """Remove claim markers owned by a previous (dead) local runner process."""
+    cdir = _render_claims_dir()
+    cdir.mkdir(parents=True, exist_ok=True)
+    for d in cdir.glob('ch*'):
+        try:
+            owner = (d / 'owner').read_text().strip()
+        except Exception:  # noqa: BLE001
+            owner = ''
+        if owner == 'runner':
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def _try_acquire_render_marker(key: str) -> bool:
+    cdir = _render_claim_marker(key)
+    try:
+        cdir.parent.mkdir(parents=True, exist_ok=True)
+    except Exception:  # noqa: BLE001
+        pass
+    for _ in range(2):
+        try:
+            os.mkdir(cdir)
+            (cdir / 'owner').write_text('runner')
+            return True
+        except FileExistsError:
+            try:
+                owner = (cdir / 'owner').read_text().strip()
+            except Exception:  # noqa: BLE001
+                owner = ''
+            try:
+                age = time.time() - cdir.stat().st_mtime
+            except Exception:  # noqa: BLE001
+                continue
+            # owner=runner can only be a stale marker from a previous process (live local
+            # claims are tracked in RENDER_CLAIMS under SCHED_LOCK; runner.lock is exclusive).
+            if owner == 'runner' or age > RENDER_CLAIM_TTL or (not owner and age > 60):
+                shutil.rmtree(cdir, ignore_errors=True)
+                continue
+            return False
+        except Exception:  # noqa: BLE001
+            return False
+    return False
+
+
 def claim_render(wid: str) -> str | None:
     with SCHED_LOCK:
         blocked = set(BLOCKED)
@@ -519,8 +574,8 @@ def claim_render(wid: str) -> str | None:
                 continue
             if render_done(key) and final_pdf(key).exists():
                 continue
-            # Delegated chapters are translated AND rendered on Moz. This host may still render
-            # one that it translated locally before delegation (translate.done already exists).
+            if not _try_acquire_render_marker(key):
+                continue
             RENDER_CLAIMS.add(key)
             return key
     return None
@@ -529,6 +584,7 @@ def claim_render(wid: str) -> str | None:
 def release_render(key: str):
     with SCHED_LOCK:
         RENDER_CLAIMS.discard(key)
+        shutil.rmtree(_render_claim_marker(key), ignore_errors=True)
 
 
 def renderer_worker(wid: int):
@@ -720,6 +776,7 @@ def main():
     PATHS.data.mkdir(parents=True, exist_ok=True)
     PATHS.work.mkdir(parents=True, exist_ok=True)
     PATHS.mytrans.mkdir(parents=True, exist_ok=True)
+    cleanup_stale_render_claims()
     lock_f = open(PATHS.work / 'runner.lock', 'w')
     try:
         fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)

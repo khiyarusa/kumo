@@ -77,8 +77,8 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
   source or `local_chapters_dir` (a folder of `.txt/.md/.html/.epub` chapters sorted naturally).
 - `extraction.mode`: `auto` (default: detected per chapter), `slices`, or `full`.
 - `extraction.ocr_band_height` / `ocr_band_step`: band geometry for sliced sources (defaults 8500 / 5500).
-- `translation.workers` (22) and `translation.render_workers` (2): parallel chapter workers and
-  parallel render workers on catcher-proud (override with `--workers` / `KUMO_RENDER_WORKERS`).
+- `translation.workers` (16) and `translation.render_workers` (1): parallel chapter workers and
+  local render workers on catcher-proud (override with `--workers` / `KUMO_RENDER_WORKERS`).
 - `render`: KUMO `[render]` overrides patched into the per-series home config (`style_preset`
   `manhwa`/`manga`/`literary`, `auto_condense`, `max_lines_normal`).
 - `delegation`: deterministic split for the Moz translate+render workers: `odd`, `even`, or
@@ -164,6 +164,13 @@ Recommended systemd user units:
 - **app-01** (extraction helper, `MemoryMax=950M`): `offload_worker.py --series <id> --workers 2
   --page-concurrency 4` walks chapters ascending; one pre-created `kumo-offload-<series>.service`
   per queued series (started by the queue orchestrator).
+- **Render offload (Moz + app-01)**: rendering is CPU-heavy, so both helpers also run
+  `render_worker.py` (`kumo-moz-render.service` on Moz, `kumo-render.service` on app-01,
+  `MemoryMax=340M`, `CPUQuota=150%`). They claim already-translated chapters from the shared
+  `work/<series>/render_claims/` queue (atomic mkdir + `owner` file + stale TTL, shared with the
+  local runner's renderers), pull prepared input + annotation cache over SSH, render from cache
+  with the local KUMO binary, append the end page, and push the PDF + `render.done` back
+  atomically. Helper hosts support their own SSH key to catcher-proud; app-01 needs `pymupdf`.
 - **Moz** (2 vCPU helper, systemd user units with hard caps):
   - `kumo-moz-extract.service` (`MOZ_EXTRACT_WORKERS=2`, `MOZ_PAGE_CONCURRENCY=2`, `MemoryMax=560M`,
     `CPUQuota=140%`, `Nice=12`): `moz_worker.py extract` runs `offload_worker --reverse
@@ -181,6 +188,18 @@ Recommended systemd user units:
 Image notes: extension must match real bytes (sources sometimes serve PNG/WebP under `.jpg`
 URLs). `extract_comic.py` sniffs magic bytes and `prepare_comic.py` re-homes/re-encodes pages
 accordingly, verifying the magic before KUMO ever sees the input.
+
+## Performance notes (v0.8.x)
+
+- Whole-chapter cross-page translation batching (v0.8.2) + `[ai] disable_thinking = true`
+  (v0.8.3) remove hidden reasoning tokens from thinking models and cut LLM calls/prompt tokens
+  by an order of magnitude without changing the ultra passes.
+- Balanced delegation (`mod8:0`): ~1/8 of chapters are translated+rendered on Moz, the rest by
+  catcher-proud; helpers render additional ready chapters from the shared render queue.
+- `CPUQuota=200%` on catcher-proud (2 vCPU), 16 translate workers, 1 local renderer; extraction
+  is split ascending on app-01 and descending on Moz (`--reverse --sync-catcher`).
+- Placeholder/dead source pages automatically fall back to `manhwa18` (`alt_source.py`) with
+  patient retries; KURU `pc_busy` OCR retries use extended backoff.
 
 ## Quality gates
 

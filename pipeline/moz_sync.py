@@ -25,6 +25,10 @@ def remote_claims(series_id: str) -> str:
     return f'{REMOTE_BASE}/work/{series_id}/moz_claims'
 
 
+def remote_render_claims(series_id: str) -> str:
+    return f'{REMOTE_BASE}/work/{series_id}/render_claims'
+
+
 def ssh_run(cmd: str, input_bytes: bytes | None = None, timeout: int = 300) -> subprocess.CompletedProcess:
     return subprocess.run(SSH + [cmd], input=input_bytes, capture_output=True, timeout=timeout)
 
@@ -111,7 +115,8 @@ def push_marker(series_id: str, key: str, name: str, data: dict) -> bool:
     return p.returncode == 0
 
 
-def push_translated(series_id: str, key: str, local_ch: Path, final_name: str, render_meta: dict) -> bool:
+def push_translated(series_id: str, key: str, local_ch: Path, final_name: str, render_meta: dict,
+                    claim_dir: str | None = None) -> bool:
     rel = f'ch{key}'
     paths = [f'{rel}/{final_name}', f'{rel}/kumo/translate.done', f'{rel}/kumo/qa.json',
              f'{rel}/kumo/out/_cache/annotations']
@@ -124,8 +129,9 @@ def push_translated(series_id: str, key: str, local_ch: Path, final_name: str, r
     if p.returncode != 0:
         return False
     # publish render.done last and atomically so the main publisher only sees complete output
+    cdir = claim_dir or remote_claims(series_id)
     cmd2 = (f'set -e; cd "{my}/ch{key}/kumo"; cat > render.done.tmp && mv render.done.tmp render.done; '
-            f'rm -rf "{remote_claims(series_id)}/ch{key}"')
+            f'rm -rf "{cdir}/ch{key}"')
     p2 = ssh_run(cmd2, input_bytes=(json.dumps(render_meta, ensure_ascii=False) + '\n').encode(), timeout=60)
     return p2.returncode == 0
 
@@ -158,6 +164,47 @@ def remote_candidates(series_id: str) -> list[str]:
            f'[ -f "$d/kumo/render_blocked.json" ] && continue; '
            f'cl="{remote_claims(series_id)}/$d"; '
            f'if [ -d "$cl" ] && [ $(( $(date +%s) - $(stat -c %Y "$cl") )) -le {CLAIM_TTL} ]; then continue; fi; '
+           f'echo "${{d#ch}}"; done')
+    p = ssh_run(cmd, timeout=40)
+    if p.returncode != 0:
+        return []
+    return [x.strip() for x in p.stdout.decode(errors='replace').splitlines() if x.strip()]
+
+
+def render_claim(series_id: str, key: str) -> bool:
+    """Atomically claim a chapter for rendering (shared between catcher-proud local renderers and
+    helper render workers via the owner file / stale TTL)."""
+    cdir = remote_render_claims(series_id)
+    cmd = (f'mkdir -p "{cdir}"; d="{cdir}/ch{key}"; '
+           f'if [ -d "$d" ]; then owner=$(cat "$d/owner" 2>/dev/null || true); '
+           f'age=$(( $(date +%s) - $(stat -c %Y "$d") )); '
+           f'if [ "$age" -gt {CLAIM_TTL} ] && [ "$owner" != "runner" ]; then rm -rf "$d"; '
+           f'elif [ "$owner" = "runner" ] && [ "$age" -gt {min(CLAIM_TTL, 600)} ]; then rm -rf "$d"; '
+           f'else echo BUSY; exit 0; fi; fi; '
+           f'mkdir "$d" 2>/dev/null && echo helper > "$d/owner" && echo CLAIMED || echo BUSY')
+    p = ssh_run(cmd, timeout=30)
+    return p.returncode == 0 and p.stdout.decode(errors='replace').strip().endswith('CLAIMED')
+
+
+def release_render_claim(series_id: str, key: str) -> None:
+    ssh_run(f'rm -rf "{remote_render_claims(series_id)}/ch{key}"', timeout=30)
+
+
+def remote_render_candidates(series_id: str) -> list[str]:
+    my = remote_my(series_id)
+    cdir = remote_render_claims(series_id)
+    cmd = (f'cd "{my}" 2>/dev/null || exit 0; for d in ch*; do '
+           f'[ -d "$d" ] || continue; [ -f "$d/extract.ok" ] || continue; '
+           f'[ -f "$d/kumo/prepare.ok" ] || continue; '
+           f'[ -f "$d/kumo/translate.done" ] || continue; '
+           f'[ -f "$d/kumo/render.done" ] && continue; '
+           f'[ -f "$d/kumo/qa_blocked.json" ] && continue; '
+           f'[ -f "$d/kumo/render_blocked.json" ] && continue; '
+           f'cl="{cdir}/$d"; '
+           f'if [ -d "$cl" ]; then owner=$(cat "$cl/owner" 2>/dev/null || true); '
+           f'age=$(( $(date +%s) - $(stat -c %Y "$cl") )); '
+           f'if [ "$age" -le {CLAIM_TTL} ] && [ "$owner" != "runner" ]; then continue; fi; '
+           f'if [ "$owner" = "runner" ] && [ "$age" -le {min(CLAIM_TTL, 600)} ]; then continue; fi; fi; '
            f'echo "${{d#ch}}"; done')
     p = ssh_run(cmd, timeout=40)
     if p.returncode != 0:

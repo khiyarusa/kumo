@@ -28,8 +28,8 @@
   },
   "translation": {
     "quality": "ultra",
-    "workers": 12,
-    "render_workers": 2
+    "workers": 16,
+    "render_workers": 1
   },
   "render": {
     "style_preset": "manga",
