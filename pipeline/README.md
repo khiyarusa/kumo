@@ -132,6 +132,8 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
    notices, SFX/art lettering, gibberish and OCR hallucinations while keeping story dialogue and
    system text.
 
+Production reliability: QA / min-font findings are logged as non-blocking warnings (`qa_warnings.json`, `render_warnings.json`) so an autonomous queue never stalls on an edge case; extraction offload workers requeue transient failures with backoff; `cleanup_published.sh` (run as a systemd user service) removes published chapter work dirs to bound disk usage; helpers are optional (`delegation` can be `none`).
+
 Translation-memory fuzzy matching only accepts punctuation/spacing/elongation differences (same
 word tokens), never word or name substitutions. Render/dedup QA gates treat external blocking
 issues as blockers while tolerating KUMO's internal duplicate-only `qa_remaining`; render-only helper

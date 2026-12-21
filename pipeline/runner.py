@@ -345,13 +345,10 @@ def run_comic_qa(key: str, env: dict, tag: str) -> dict:
     if report.get('issues'):
         for d in (report.get('details') or [])[:20]:
             log(tag, f'  QA {d.get("issue_kind")} {d.get("file")}#{d.get("index")}: {d.get("detail")}')
-        blocking = {k: v for k, v in counts.items() if k != 'duplicate'}
-        if blocking:
-            write_json_atomic(kd / 'qa_blocked.json', {'chapter': key, 'issues': counts, 'details': report.get('details', [])[:30]})
-            mark_blocked(key, 'qa', {'issues': counts, 'details': report.get('details', [])[:10]})
-            raise RuntimeError(f'ch{key}: blocked on QA issues {counts}')
-        write_json_atomic(kd / 'qa_duplicate_warnings.json', {'chapter': key, 'issues': counts, 'details': report.get('details', [])[:30]})
-        log(tag, f'ch{key}: QA duplicate warning tolerated ({counts})')
+        if counts:
+            write_json_atomic(kd / 'qa_warnings.json', {'chapter': key, 'at': now_iso(), 'issues': counts,
+                                                        'details': report.get('details', [])[:30]})
+            log(tag, f'ch{key}: QA warnings logged (non-blocking, pipeline continues) {counts}')
     return report
 
 
@@ -634,13 +631,11 @@ def renderer_worker(wid: int):
             qa_ext = read_json(kd / 'qa.json', {}) or {}
             counts = qa_ext.get('by_kind', {}) or {}
             blocking_qa = {k: v for k, v in counts.items() if k != 'duplicate'}
-            qa_bad = bool(blocking_qa) or (qa_rem > 0 and not (kd / "qa.json").exists())
-            if qa_bad or min_font < MIN_FONT_FLOOR:
+            if blocking_qa or qa_rem > 0 or min_font < MIN_FONT_FLOOR:
                 meta = {'at': now_iso(), 'min_font': min_font, 'qa_remaining': qa_rem,
                         'qa_blocking': blocking_qa, 'shortened': rep.get('shortened'), 'bubbles': rep.get('bubbles')}
-                write_json_atomic(kd / 'render_blocked.json', meta)
-                mark_blocked(cand, 'render', meta)
-                return
+                write_json_atomic(kd / 'render_warnings.json', meta)
+                log(tag, f'ch{cand}: render warnings (non-blocking) min_font={min_font:.2f} qa_remaining={qa_rem} qa={blocking_qa}')
             shutil.copy2(src_pdf, final)
             append_endpage(final)
             meta = {'at': now_iso(), 'pdf': str(final), 'size': final.stat().st_size, 'pages': rep.get('pages'),

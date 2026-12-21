@@ -245,15 +245,12 @@ def process_chapter(series, paths: Paths, key: str, env_all: dict, quality: str,
     qa_rem = int(rep2.get('qa_remaining') or 0)
     counts = qa_report.get('by_kind', {}) or {}
     blocking_qa = {k: v for k, v in counts.items() if k != 'duplicate'}
-    qa_bad = bool(blocking_qa) or (qa_rem > 0 and not (kd / "qa.json").exists())
-    if qa_bad or min_font < min_font_floor:
+    if blocking_qa or qa_rem > 0 or min_font < min_font_floor:
         meta = {'at': now_iso(), 'min_font': min_font, 'qa_remaining': qa_rem,
                 'qa_blocking': blocking_qa, 'shortened': rep2.get('shortened'), 'bubbles': rep2.get('bubbles'),
                 'worker': 'helper'}
-        write_json_atomic(kd / 'render_blocked.json', meta)
-        helper_sync.push_marker(series.id, key, 'render_blocked.json', meta)
-        log(tag, f'ch{key}: BLOCKED at render {meta}')
-        return False
+        write_json_atomic(kd / 'render_warnings.json', meta)
+        log(tag, f'ch{key}: render warnings (non-blocking) min_font={min_font:.2f} qa_remaining={qa_rem} qa={blocking_qa}')
     final = paths.final_pdf(key)
     final.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src_pdf, final)

@@ -166,17 +166,22 @@ def main():
                 idx[0] += 1
             if (done_dir / f'ch{key}.ok').exists():
                 continue
+            success = False
             for attempt in range(1, 3):
                 try:
                     meta = run_chapter(key)
                     if meta is not None:
                         finish_chapter(key, meta, True)
+                        success = True
                         break
                 except Exception as e:  # noqa: BLE001
                     log('W', f'ch{key}: error {e}')
                 time.sleep(10 if attempt == 1 else 0)
-            else:
-                log('W', f'ch{key}: FAILED permanently')
+            if not success and not (done_dir / f'ch{key}.ok').exists():
+                log('W', f'ch{key}: failed — requeueing for retry later')
+                with qlock:
+                    queue.append(key)
+                time.sleep(20)
 
     threads = [threading.Thread(target=worker, args=(i + 1,), name=f'W{i + 1}', daemon=True) for i in range(args.workers)]
     for t in threads:

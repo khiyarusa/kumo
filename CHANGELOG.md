@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.4 — 2026-12-21
+
+- **Autonomous, self-healing production pipeline**:
+  - QA and min-font gate findings are now **non-blocking warnings** (`qa_warnings.json` / `render_warnings.json`): a single strict-glossary/number edge case can no longer stop the runner, renderer or helper workers; translation and publishing continue while issues are logged for review.
+  - JJK / Chainsaw Man default to `delegation: "none"` so the main runner processes every chapter itself; an unreachable helper host can no longer leave delegated chapters missing while the publisher waits forever.
+  - Offload extraction workers now **requeue failed chapters with backoff** instead of marking them permanently failed (transient disk-full / network / 429 failures self-heal on later passes).
+  - Added a persistent `kumo-cleanup` systemd user service (`pipeline/cleanup_published.sh`) that removes already-published chapter work directories to prevent disk exhaustion during long queues.
+
 ## v0.9.3 — 2026-12-20
 
 - **Renderer: shape-aware bubble typography** — speech bubbles now fit text inside the ellipse inscribed in the snapped bubble box with adaptive wrapping widths (largest readable font), reject layouts that split words across lines, and keep rectangular narration/caption boxes on rectangle fitting (`kind: "free"`). Optional `[render] colored_shouts = false` keeps manga lettering consistently black instead of turning all-caps lines red; `[render]` presets for JJK/CSM set this.

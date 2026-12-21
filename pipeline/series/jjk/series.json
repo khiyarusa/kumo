@@ -21,7 +21,7 @@
   "bible": "story-bible.md",
   "series_name": "Jujutsu Kaisen",
   "translator": "KUMO Studio (v0.8.0 ultra)",
-  "delegation": "mod8:0",
+  "delegation": "none",
   "extraction": {
     "mode": "full",
     "ocr_concurrency": 4,
