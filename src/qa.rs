@@ -232,18 +232,69 @@ fn fa_number_words(token: &str) -> &'static [&'static str] {
     }
 }
 
+/// Value of a Persian cardinal/ordinal number word token (0..1000 scales).
+fn fa_word_value(tok: &str) -> Option<u64> {
+    let t = tok
+        .strip_prefix('و')
+        .filter(|r| !r.is_empty())
+        .unwrap_or(tok);
+    let t = t
+        .strip_suffix("مین")
+        .or_else(|| t.strip_suffix("ام"))
+        .or_else(|| t.strip_suffix('م'))
+        .unwrap_or(t);
+    Some(match t {
+        "صفر" => 0,
+        "یک" | "اول" | "نخست" | "یکی" => 1,
+        "دو" => 2,
+        "سه" => 3,
+        "چهار" => 4,
+        "پنج" => 5,
+        "شش" => 6,
+        "هفت" => 7,
+        "هشت" => 8,
+        "نه" => 9,
+        "ده" | "دهم" => 10,
+        "یازده" | "یازدهم" => 11,
+        "دوازده" | "دوازدهم" => 12,
+        "سیزده" | "سیزدهم" => 13,
+        "چهارده" | "چهاردهم" => 14,
+        "پانزده" | "پانزدهم" => 15,
+        "شانزده" | "شانزدهم" => 16,
+        "هفده" | "هفدهم" => 17,
+        "هجده" | "هجدهم" => 18,
+        "نوزده" | "نوزدهم" => 19,
+        "بیست" | "بیستم" => 20,
+        "سی" | "سیم" | "سی‌ام" => 30,
+        "چهل" | "چهلم" => 40,
+        "پنجاه" | "پنجاهم" => 50,
+        "شصت" | "شصتم" => 60,
+        "هفتاد" | "هفتادم" => 70,
+        "هشتاد" | "هشتادم" => 80,
+        "نود" | "نودم" => 90,
+        "صد" | "صدم" => 100,
+        "دویست" | "دویستم" => 200,
+        "سیصد" | "سیصدم" => 300,
+        "چهارصد" | "چهارصدم" => 400,
+        "پانصد" | "پانصدم" => 500,
+        "ششصد" | "ششصدم" => 600,
+        "هفتصد" | "هفتصدم" => 700,
+        "هشتصد" | "هشتصدم" => 800,
+        "نهصد" | "نهصدم" => 900,
+        "هزار" | "هزارم" => 1000,
+        _ => return None,
+    })
+}
+
 fn contains_fa_number_word(tr: &str, num: &str) -> bool {
-    let words = fa_number_words(num);
-    if words.is_empty() {
-        return false;
-    }
     let tokens: Vec<String> = tr
         .replace(['\u{200c}', '\u{200f}', '\u{200e}'], " ")
         .split(|c: char| !c.is_alphanumeric())
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .collect();
-    tokens.iter().any(|t| {
+    let words = fa_number_words(num);
+    if tokens.iter().any(|t| {
         words.iter().any(|w| {
             if t == w {
                 return true;
@@ -266,7 +317,39 @@ fn contains_fa_number_word(tr: &str, num: &str) -> bool {
                 )
             })
         })
-    })
+    }) {
+        return true;
+    }
+    // Composite Persian numbers: «بیست و ششمین» / «بیست‌وششمین» => 26.
+    let target = num.parse::<u64>().ok();
+    let mut run: Vec<u64> = Vec::new();
+    let mut best: Vec<u64> = Vec::new();
+    for t in &tokens {
+        if t == "و" {
+            continue;
+        }
+        if let Some(v) = fa_word_value(t) {
+            run.push(v);
+        } else if !run.is_empty() {
+            if run.len() > best.len() {
+                best = run.clone();
+            }
+            run.clear();
+        }
+    }
+    if run.len() > best.len() {
+        best = run;
+    }
+    if let Some(target) = target {
+        let mut acc = 0u64;
+        for v in &best {
+            acc += v;
+            if acc == target {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Case-insensitive check that `term` appears in `hay`; ASCII edges respect word boundaries so
@@ -386,8 +469,14 @@ pub fn check_bubbles_with(
         let src_norm = norm_compare(src);
         let tr_norm = norm_compare(tr);
         let only_symbols = src_alpha == 0;
+        // Mathematical/symbolic lines (e.g. "S = ½ + ¼ + ⅛...") legitimately stay unchanged;
+        // a lone variable letter plus operators/fractions is not untranslated prose.
+        let symbolic_line = src_alpha <= 2
+            && src
+                .chars()
+                .any(|c| c.is_ascii_digit() || "½¼¾⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚⅐⅑⅒+-=×÷*/^<>≈≠".contains(c));
         // 1) unchanged source text / no target-script output
-        if !only_symbols && !src_norm.is_empty() && src_norm == tr_norm {
+        if !only_symbols && !symbolic_line && !src_norm.is_empty() && src_norm == tr_norm {
             issues.push(QaIssue {
                 index: i,
                 kind: "untranslated".into(),
@@ -909,6 +998,29 @@ mod tests {
     }
 
     #[test]
+    fn persian_composite_number_words_satisfy_number_qa() {
+        let cfg = Config::default();
+        let ok = vec![bubble(
+            "26TH HEAD OF THE ZEN'IN FAMILY NAOBITO ZEN'IN",
+            "بیست‌وششمین رئیس خاندان زنین، نائوبیتو زنین",
+            "free",
+        )];
+        assert!(
+            check_bubbles(&ok, &cfg).is_empty(),
+            "{:?}",
+            check_bubbles(&ok, &cfg)
+        );
+        let bad = vec![bubble(
+            "26TH HEAD OF THE ZEN'IN FAMILY",
+            "بیستمین رئیس خاندان زنین",
+            "free",
+        )];
+        assert!(check_bubbles(&bad, &cfg)
+            .iter()
+            .any(|i| i.kind == "numbers_missing"));
+    }
+
+    #[test]
     fn glossary_prefers_longest_specific_place_term() {
         let mut cfg = Config::default();
         cfg.style
@@ -1017,6 +1129,21 @@ mod tests {
         assert!(check_bubbles(&bad, &cfg)
             .iter()
             .any(|i| i.kind == "numbers_missing"));
+    }
+
+    #[test]
+    fn symbolic_formula_lines_may_stay_unchanged() {
+        let cfg = Config::default();
+        let ok = vec![bubble("S = ½ + ¼ + ⅛...", "S = ½ + ¼ + ⅛...", "free")];
+        assert!(
+            check_bubbles(&ok, &cfg).is_empty(),
+            "{:?}",
+            check_bubbles(&ok, &cfg)
+        );
+        let bad = vec![bubble("Hello there.", "Hello there.", "speech")];
+        assert!(check_bubbles(&bad, &cfg)
+            .iter()
+            .any(|i| i.kind == "untranslated"));
     }
 
     #[test]
