@@ -14,7 +14,7 @@ series/<id>/glossary.toml    KUMO glossary + extra style rules
 series/<id>/story-bible.md   characters/world/continuity bible
 pipeline/
   common.py                  config loader, KURU client, chapter keys/order helpers
-  source_direct.py           direct source downloader (MangaPill chapter list/pages/CDN images)
+  source_direct.py           direct source downloaders (MangaPill, MangaRead, TopManhua chapter list/pages/CDN images)
   filters.py                 credits/SFX/meta/hallucination filters + text merge helpers
   extract_comic.py           comic/manga/manhwa extractor (full pages or sliced sources)
   alt_source.py              fallback extractor for chapters replaced by ad placeholders (manhwa18)
@@ -28,7 +28,7 @@ pipeline/
   helper_sync.py             SSH/tar push/pull helpers for helper host -> main host sync
   helper_worker.py           helper roles: descending extraction + delegated translate/render
   queue_runner.py            automatic next-series orchestrator (main host)
-  queue.json                 series queue order, e.g. ["tbate", "jjk", "chainsaw-man"]
+  queue.json                 series queue order, e.g. ["tbate", "jjk", "solo-leveling"]
   tests/                     offline unit tests
 ```
 
@@ -85,12 +85,29 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
  - `delegation`: deterministic split for optional helper translate/render workers: `odd`, `even`, or
   `modN:R` (e.g. `mod8:0` = every 8th chapter goes to a helper host). Helper-rendered chapters arrive
   with `render.done`; the publisher stays strictly ordered.
-- **Direct source downloads (no KURU proxy)**: for `source: "mangapill"` series (JJK, Chainsaw
-  Man, …), chapter lists, chapter page URLs and page images are fetched directly from MangaPill and
-  its CDN by `source_direct.py` (`KUMO_DIRECT_DOWNLOAD=0` disables this and falls back to KURU).
-  Combined with `KUMO_OCR_BACKEND=vlm` extraction needs no KURU account or API at all; only source
-  pages/OCR are direct, translation/TM/glossary/QA are unchanged. `source_id` is the MangaPill
-  series path, e.g. `2085/jujutsu-kaisen` or `723/chainsaw-man`.
+- **Direct source downloads (no KURU proxy)**: for `source: "mangapill"`, `"mangaread"`,
+  `"topmanhua"` or `"vortex"` series (JJK, Chainsaw Man, Solo Leveling, The Ancient Sovereign of
+  Eternity, …), chapter lists, chapter page URLs and page images are fetched directly from the
+  source site/CDN by `source_direct.py` (`KUMO_DIRECT_DOWNLOAD=0` disables this and falls back to
+  KURU). Combined with `KUMO_OCR_BACKEND=vlm` extraction needs no KURU account or API at all;
+  only source pages/OCR are direct, translation/TM/glossary/QA are unchanged. `source_id` is
+  the source series path: MangaPill `2085/jujutsu-kaisen`, `723/chainsaw-man`; MangaRead slug
+  `solo-leveling-manhwa`; TopManhua slug `the-ancient-sovereign-of-eternity`; Vortex Scans slug
+  `the-ancient-sovereign-of-eternity`. MangaRead and TopManhua use the same Madara-theme parser
+  (list items may be `<li>` or `<div>`, attributes single- or double-quoted). Chapter ids may be
+  absolute URLs from different providers and are dispatched by host. MangaDex at-home is supported
+  for one-off chapter overrides (`https://mangadex.org/chapter/<uuid>`; API needs a non-browser
+  User-Agent).
+- **Hybrid sources & filtering**: `series.json` may define `skip_chapters` (e.g. `["0"]` promo
+  entry), `source_fallback: {"source", "source_id", "chapters": [...], "overrides": {key: url}}`
+  to fill missing chapters or replace locked/latest ones from a second provider, and override any
+  chapter key with an explicit chapter URL from any supported adapter. Both runner and offload
+  worker use the same merged list.
+- **Tall webtoon strips**: MangaRead/manhwa sources serve very tall strips (often 720×5000…
+  15000 px). Configure `"mode": "slices"`, `"max_page_height": 10500`, and small VLM-friendly
+  OCR bands, e.g. `"ocr_band_height": 2400`, `"ocr_band_step": 1500` (overlap so bubbles cut
+  at band edges are re-read whole and merged). The slicer scales all images to the dominant
+  source width, so one wide credit/banner page cannot upscale the whole chapter.
 - `KUMO_OCR_BACKEND=vlm`: use the multimodal tokenrouter model (DeepSeek V4.1 Flash free,
   `VLM_API_KEY`) as an OCR/box backend for OCR bands and full pages instead of KURU Pro OCR.
   Used automatically for gap/fallback extraction when KURU `/api/pctr` is busy/unavailable;
@@ -115,8 +132,8 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
 ### Comics / manga / manhwa (`extract_comic.py` + `prepare_comic.py`)
 
 1. Fetch chapter list/pages from the source and download images (validated with Pillow; tiny blank
-   WebP pages are accepted — only invalid headers are rejected). MangaPill series download directly
-   (chapter list → chapter page → CDN image); other sources go through KURU.
+   WebP pages are accepted — only invalid headers are rejected). MangaPill and MangaRead series
+   download directly (chapter list → chapter page → CDN image); other sources go through KURU.
 2. Auto-detect layout per chapter:
    - **long pages**: each source image is a page; full-page OCR via KURU Pro AI;
    - **sliced pages** (e.g. Thunderscans short strips): slices are stitched locally into tall
@@ -125,8 +142,17 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
      cross source slice seams are therefore read whole; overlapping readings are merged by majority
      vote/longest complete text, favouring non-edge-cut readings.
 3. Clean the text boxes: the stitcher places KUMO page boundaries only at *clean seams* (no bubble
-   touches/crosses the seam) and groups slices up to `max_page_height`; images are saved as JPEG
-   quality 93 with normalised 0..1000 sidecars.
+   touches/crosses the seam) and groups slices up to `max_page_height` (falling back to a slice seam
+   within the limit instead of creating extremely tall pages); images are saved as JPEG quality 93
+   with normalised 0..1000 sidecars. Every output page is then passed through `snap_and_promote`:
+   VLM speech boxes snap to the actual enclosed paper component (tail trimmed), rectangular light
+   boxes become rectangle-fitted `free` text, and dark/busy speech bubbles become opaque narration
+   plates. If a VLM box misses its bubble or shifts too far, local RapidOCR (optional dependency,
+   installed on the offload helper) re-locates the text lines on a crop around the box and trigram
+   matching picks the correct lines before snapping; two texts can never snap to the same component.
+   Floating narration/free boxes get generous plate padding so white-on-dark captions are fully
+   covered. Cover/credit pages are never auto-dropped (they often share the 5000px image with the
+   opening story panel); credit text boxes are filtered instead.
 4. Filters remove scanlation credits (including `Color by:` / `QC by:` / `Editors:` /
    `Designers:` / production-manager credit blocks), title-page meta, patreon/discord/update
    notices, SFX/art lettering, gibberish and OCR hallucinations while keeping story dialogue and

@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (Kuru, Paths, chapter_list_ordered, load_env, load_series, log, now_iso,
-                    read_json, write_json_atomic)
+                    read_json, series_chapter_list, write_json_atomic)
 
 
 def parse_selection(spec: str, all_keys: list[str]) -> list[str]:
@@ -75,7 +75,7 @@ def main():
     cache = paths.data / 'chapters.json'
     try:
         kuru = Kuru(env)
-        chapters = chapter_list_ordered(kuru.chapters(series.source, series.source_id))
+        chapters = series_chapter_list(series, env)
         write_json_atomic(cache, {'series': series.id, 'at': now_iso(), 'chapters': chapters})
     except Exception as e:  # noqa: BLE001
         log('W', f'chapter list fetch failed ({e}); using cache')

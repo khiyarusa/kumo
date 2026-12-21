@@ -21,7 +21,14 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vlm_ocr
 from alt_source import looks_placeholder, run_alt_extract
-from common import Kuru, Paths, key_from_chapter, load_env, load_series, log, now_iso, write_json_atomic, read_json
+from common import Kuru, Paths, direct_enabled, key_from_chapter, load_env, load_series, log, now_iso, write_json_atomic, read_json
+
+
+def dominant_width(dims: list[tuple[int, int]]) -> int:
+    """Most common source width (ties favour the larger width); outliers are scaled to it."""
+    from collections import Counter
+    counts = Counter(int(w) for w, _ in dims)
+    return max(counts, key=lambda w: (counts[w], w))
 
 
 def guess_ext(url: str, data: bytes | None = None) -> str:
@@ -103,7 +110,7 @@ def main() -> None:
             return
 
     env = load_env(series.base)
-    direct_only = vlm_ocr.enabled() and (series.source or '').lower() == 'mangapill'
+    direct_only = vlm_ocr.enabled() and direct_enabled(series.source)
     # keep a minimal .env next to the work if a remote worker copied scripts without secrets
     if not direct_only and (not env.get('KUMO_SITE_USER') or not env.get('KUMO_SITE_PASS')):
         raise SystemExit('KUMO_SITE_USER / KUMO_SITE_PASS missing in .env')
@@ -189,7 +196,9 @@ def main() -> None:
         # Stitch slices into overlapping bands locally and OCR each band inline via /api/pctr
         # (img data URL).  This avoids thousands of tiny slice OCR calls and keeps bubbles
         # that cross slice seams whole.
-        W = max(int(w) for w, _ in dims)
+        # Use the dominant source width so a single wide credit/banner page cannot upscale
+        # every strip in a webtoon chapter (which would inflate OCR bands and output PDFs).
+        W = dominant_width(dims)
         scaled = []
         heights_s = []
         for i, (w, h) in enumerate(dims):
@@ -215,7 +224,7 @@ def main() -> None:
             bands = [(s, min(total_h, s + band_h)) for s in starts]
             # extra alternate top/bottom bands with a different height so bubbles near the
             # chapter's first/last region are read twice and OCR slips can be voted out
-            alt_h = max(3500, min(band_h, int(band_h * 0.62)))
+            alt_h = max(1200, min(band_h, int(band_h * 0.62)))
             for extra in ((0, min(total_h, alt_h)), (max(0, total_h - alt_h), total_h)):
                 if extra not in bands:
                     bands.append(extra)
@@ -254,7 +263,9 @@ def main() -> None:
 
         def ocr_band(bi, y0, bh, jpeg):
             if vlm_ocr.enabled():
-                d = vlm_ocr.vlm_ocr(jpeg, W, bh, env=env, logger=lambda m: log('E', f'ch{key}: {m}'))
+                # extra retries: one flaky band must not throw away the whole chapter's OCR
+                d = vlm_ocr.vlm_ocr(jpeg, W, bh, env=env, retries=8,
+                                    logger=lambda m: log('E', f'ch{key}: {m}'))
             else:
                 d = kuru.pctr(series.source, series.source_id, None, 0, bh, timeout=150, img_jpeg=jpeg, h=bh)
             items = []
@@ -266,25 +277,46 @@ def main() -> None:
                 if not isinstance(b, list) or len(b) != 4:
                     continue
                 b = [float(x) for x in b]; tb = [float(x) for x in tb]
-                edge = (b[1] <= y0 + 2 or b[3] >= y0 + bh - 2 or tb[1] <= y0 + 2 or tb[3] >= y0 + bh - 2)
+                edge = (b[1] <= 2 or b[3] >= bh - 2 or tb[1] <= 2 or tb[3] >= bh - 2)
                 items.append({
                     'k': it.get('k') or 'bubble', 's': it.get('s') or '', 't': it.get('t') or '',
                     'b': [b[0], b[1] + y0, b[2], b[3] + y0],
                     'tb': [tb[0], tb[1] + y0, tb[2], tb[3] + y0],
                     'edge_cut': bool(edge),
                 })
-            return bi, y0, y0 + bh, bh, items
+            return items
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=conc_ocr) as ex:
-            futs = {ex.submit(ocr_band, bi, y0, bh, jpeg): bi for bi, y0, y1, bh, jpeg in band_imgs}
-            res_map = {}
-            done = 0
-            for f in concurrent.futures.as_completed(futs):
-                bi, y0, y1, bh, items = f.result()
-                res_map[bi] = {'band': bi, 'y0': y0, 'y1': y1, 'w': W, 'h': bh, 'items': items}
-                done += 1
-                log('E', f'ch{key}: OCR band {done}/{len(band_imgs)} (y={y0}-{y1}, {len(items)} items)')
-            ocr_bands = [res_map[i] for i in range(len(band_imgs))]
+        # Process every band independently: a single failed band is retried in later rounds
+        # instead of aborting the chapter (and leaving orphaned futures running in the pool).
+        todo = list(band_imgs)
+        res_map: dict[int, dict] = {}
+        done = 0
+        for rnd in range(1, 5):
+            if not todo:
+                break
+            if rnd > 1:
+                log('E', f'ch{key}: retry round {rnd - 1} for {len(todo)} failed OCR band(s)')
+                time.sleep(4.0 * (rnd - 1))
+            failed = []
+            with concurrent.futures.ThreadPoolExecutor(max_workers=conc_ocr) as ex:
+                futs = {ex.submit(ocr_band, bi, y0, bh, jpeg): (bi, y0, y1, bh, jpeg)
+                        for bi, y0, y1, bh, jpeg in todo}
+                for f in concurrent.futures.as_completed(futs):
+                    bi, y0, y1, bh, jpeg = futs[f]
+                    try:
+                        items = f.result()
+                    except Exception as e:  # noqa: BLE001
+                        log('E', f'ch{key}: OCR band failed (band {bi + 1}/{len(band_imgs)}, y={y0}-{y1}): {str(e)[:140]}')
+                        failed.append((bi, y0, y1, bh, jpeg))
+                        continue
+                    res_map[bi] = {'band': bi, 'y0': y0, 'y1': y1, 'w': W, 'h': bh, 'items': items}
+                    done += 1
+                    if done % 5 == 0 or done == len(band_imgs):
+                        log('E', f'ch{key}: OCR bands {done}/{len(band_imgs)} done')
+            todo = failed
+        if todo:
+            raise SystemExit(f'ch{key}: {len(todo)} OCR band(s) failed after retries')
+        ocr_bands = [res_map[i] for i in range(len(band_imgs))]
         ocr_results = [{'page': i + 1, 'url': pages[i], 'raw': raw_files[i], 'w': dims[i][0], 'h': dims[i][1], 'items': []} for i in range(len(pages))]
         slices_meta = {'W': W, 'heights': heights_s, 'yoff': yoff, 'total_h': total_h,
                        'bands': len(bands), 'raw_dims': dims}

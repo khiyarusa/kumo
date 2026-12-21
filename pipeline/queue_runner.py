@@ -79,14 +79,16 @@ OFFLOAD_UNITS = (
     'kumo-offload-jjk.service',
     'kumo-offload-chainsaw-man.service',
     'kumo-offload-solo-leveling.service',
+    'kumo-offload-ancient-sovereign.service',
 )
 
 
 def stop_stale_offloads(keep_unit: str) -> None:
+    if not OFFLOAD_SSH:
+        return
     units = ' '.join(u for u in OFFLOAD_UNITS if u != keep_unit)
     cmd = (f'export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user stop {units} 2>/dev/null || true')
-    ssh = globals().get('OFFLOAD_SSH') or globals().get('APP01') or ''
-    rc, _ = sh(f'{ssh} {json.dumps(cmd)}', timeout=40)
+    rc, _ = sh(f'{OFFLOAD_SSH} {json.dumps(cmd)}', timeout=40)
     if rc == 0:
         log('Q', f'offload helper: stale OCR units stopped (kept {keep_unit})')
 

@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.9.5 — 2026-12-21
+
+- **New series: The Ancient Sovereign of Eternity / برترین حاکم باستانی** — complete config, glossary and story bible under `pipeline/series/ancient-sovereign` (594 chapters, ongoing; promo chapter 0 skipped). Ready for Telegram + D1 + archive publication.
+- **Direct sources expanded (no KURU proxy)**:
+  - **MangaRead** (`source: "mangaread"`, WordPress Madara theme) for Solo Leveling (`solo-leveling-manhwa`, 200 chapters, chapter `93_1` mapped to key `93`).
+  - **TopManhua** (`source: "topmanhua"`, single/double-quoted Madara markup) for latest/fallback chapters.
+  - **Vortex Scans** (`source: "vortex"`) chapter list + reader pages.
+  - **MangaDex at-home** chapter override for one-off missing chapters (non-browser `User-Agent` + chapter UUID/URL).
+  - `source_fallback` in `series.json` merges a secondary provider for missing/locked/forced chapters, and `overrides` maps any chapter key to an explicit chapter URL; `skip_chapters` removes promo/non-story entries from both runner and offload worker. Chapter/image dispatch is host-aware.
+- **Full-colour manhua / webtoon slicing quality (slices mode)**:
+  - Per-page `snap_and_promote` for sliced chapters (previously full-page only), with fixes: the `work` variable bug that silently disabled light-paper `freespeech` promotion; duplicate-component protection (two different texts can never snap to the same bubble/background); leaky page-background rejection; centre-shift suspicion; and **local RapidOCR verification** of suspicious VLM boxes on a crop around the box, using trigram matching to locate the true text lines before snapping/fallback. Good for full-colour pages where VLM boxes are shifted or a white cloak/panel can hijack a box.
+  - Dark/busy speech bubbles (white text on black/heavy art) become opaque narration plates so original lettering is fully hidden; narration/free boxes get generous plate padding so shifted white-on-dark captions never leave English ghosts.
+  - **No automatic page dropping**: Tapas/Vortex cover+credits pages are merged with the opening story panel in the same 5000px image, so meta-only pages are preserved (credit boxes are filtered instead of deleting story art).
+  - Dominant-width canvas selection in slice stitching (a single wide credit/banner page no longer upscales the whole chapter); clean-seam grouping now caps page height at a slice seam instead of producing 20k+ tall pages; extra alternate bands use a sensible small height for 2400px bands.
+  - Robust band OCR: each overlapping OCR band is processed independently; failed bands are retried in separate rounds instead of aborting the chapter and leaving orphaned futures running. VLM OCR uses 8 retries per band.
+- **Long-run autonomy & disk hygiene**:
+  - `app01_pull.py` now consumes the helper's prepared chapter + done marker after a validated import, so helper disks stay bounded during long series (no manual cleanup needed).
+  - `cleanup_published.sh` now scans every series' published chapter directories generically.
+  - Queue orchestrator accepts `KUMO_HELPER_SSH` with a full ssh command (quoted unit Environment) and skips stale offload cleanup when unset.
+  - All 68 Rust and 26 Python tests pass; clippy/fmt clean.
+
 ## v0.9.4 — 2026-12-21
 
 - **Autonomous, self-healing production pipeline**:

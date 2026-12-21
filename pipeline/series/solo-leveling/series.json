@@ -12,24 +12,35 @@
     "من تنها سطح‌ام را بالا می‌برم"
   ],
   "status": "Completed",
-  "total_chapters": 201,
+  "total_chapters": 200,
   "hashtag": "#Solo_Leveling",
   "caption_template": "#Solo_Leveling #Chapter_{label}\nSolo Leveling — Chapter {label}",
   "folder": "Solo Leveling",
-  "source": "asura",
-  "source_id": "solo-leveling",
+  "source": "mangaread",
+  "source_id": "solo-leveling-manhwa",
   "glossary": "glossary.toml",
   "bible": "story-bible.md",
   "series_name": "Solo Leveling",
-  "translator": "KUMO Studio (v0.7.1 ultra)",
+  "translator": "KUMO Studio (v0.9.5 ultra)",
+  "delegation": "none",
   "extraction": {
-    "mode": "auto",
-    "max_page_height": 12000,
+    "mode": "slices",
+    "max_page_height": 10500,
+    "ocr_band_height": 2400,
+    "ocr_band_step": 1500,
     "ocr_concurrency": 4,
     "download_concurrency": 6
   },
   "translation": {
     "quality": "ultra",
-    "workers": 14
+    "workers": 16,
+    "render_workers": 1,
+    "min_font_floor": 8.0
+  },
+  "render": {
+    "style_preset": "manhwa",
+    "auto_condense": true,
+    "max_lines_normal": 8,
+    "colored_shouts": false
   }
 }

@@ -21,8 +21,52 @@ import source_direct
 KURU = 'https://readkuru.com'
 
 
-def _direct_enabled(source: str) -> bool:
-    return (source or '').lower() == 'mangapill' and os.environ.get('KUMO_DIRECT_DOWNLOAD', '1') != '0'
+def direct_enabled(source: str) -> bool:
+    return (source or '').lower() in source_direct.DIRECT_SOURCES and os.environ.get('KUMO_DIRECT_DOWNLOAD', '1') != '0'
+
+
+# Backwards-compatible alias used by older helpers/tests.
+_direct_enabled = direct_enabled
+
+
+def _direct_chapters(source: str, source_id: str) -> list[dict]:
+    src = (source or '').lower()
+    if src == 'mangapill':
+        return source_direct.mangapill_chapters(source_id)
+    if src == 'mangaread':
+        return source_direct.mangaread_chapters(source_id)
+    if src == 'topmanhua':
+        return source_direct.topmanhua_chapters(source_id)
+    if src == 'vortex':
+        return source_direct.vortex_chapters(source_id)
+    raise RuntimeError(f'no direct chapter adapter for source {source!r}')
+
+
+def _direct_pages(source: str, chapter_id: str) -> list[str]:
+    src = (source or '').lower()
+    cid = str(chapter_id).strip()
+    # Chapter ids may be absolute URLs from any supported provider (hybrid/fallback lists).
+    if cid.startswith(('http://', 'https://')):
+        host = re.sub(r'^https?://([^/]+).*', r'\1', cid.lower())
+        if 'mangapill.com' in host:
+            return source_direct.mangapill_pages(cid)
+        if 'mangaread.org' in host:
+            return source_direct.mangaread_pages(cid)
+        if 'topmanhua.fan' in host:
+            return source_direct.topmanhua_pages(cid)
+        if 'vortexscans.org' in host:
+            return source_direct.vortex_pages(cid)
+        if 'mangadex.org' in host:
+            return source_direct.mangadex_pages(cid)
+    if src == 'mangapill':
+        return source_direct.mangapill_pages(cid)
+    if src == 'mangaread':
+        return source_direct.mangaread_pages(cid)
+    if src == 'topmanhua':
+        return source_direct.topmanhua_pages(cid)
+    if src == 'vortex':
+        return source_direct.vortex_pages(cid)
+    raise RuntimeError(f'no direct page adapter for source {source!r}')
 
 
 def repo_base() -> Path:
@@ -309,13 +353,13 @@ class Kuru:
 
     def chapters(self, source: str, source_id: str) -> list[dict]:
         if _direct_enabled(source):
-            return source_direct.mangapill_chapters(source_id)
+            return _direct_chapters(source, source_id)
         d = self.get_json(f'/s/{source}/chapters', {'id': source_id, 'cv': 3})
         return d.get('chapters', []) or []
 
     def chapter_pages(self, source: str, chapter_id: str) -> list[str]:
         if _direct_enabled(source):
-            return source_direct.mangapill_pages(chapter_id)
+            return _direct_pages(source, chapter_id)
         d = self.get_json(f'/s/{source}/pages', {'id': chapter_id, 'cv': 3})
         return d.get('pages', []) or []
 
@@ -422,9 +466,35 @@ def series_chapter_list(series: Series, env: dict | None = None, base: Path | No
         if not out:
             raise RuntimeError(f'no novel chapter files in {d}')
         return out
-    kuru = Kuru(env or load_env(series.base))
+    env = env or load_env(series.base)
+    kuru = Kuru(env)
     raw = kuru.chapters(series.source, series.source_id)
-    return chapter_list_ordered(raw)
+    out = chapter_list_ordered(raw)
+
+    # Optional fallback provider: fills chapters missing from the primary provider and replaces
+    # any chapters listed in `chapters` (e.g. locked/latest/missing entries). `overrides` maps a
+    # chapter key to an explicit chapter URL/id from any supported direct source.
+    fb = series.data.get('source_fallback') or {}
+    if isinstance(fb, dict) and fb.get('source') and fb.get('source_id'):
+        fb_list = chapter_list_ordered(kuru.chapters(str(fb['source']), str(fb['source_id'])))
+        force = {normalize_key(str(x)) for x in (fb.get('chapters') or [])}
+        by_key = {c['key']: c for c in out}
+        for c in fb_list:
+            if c['key'] not in by_key or c['key'] in force:
+                by_key[c['key']] = c
+        out = sorted(by_key.values(), key=lambda c: key_sort_tuple(c['key']))
+    overrides = fb.get('overrides') if isinstance(fb, dict) else None
+    if isinstance(overrides, dict) and overrides and out:
+        by_key = {c['key']: c for c in out}
+        for k, cid in overrides.items():
+            key = normalize_key(str(k))
+            if key in by_key and cid:
+                by_key[key]['id'] = str(cid)
+
+    skip = {normalize_key(str(x)) for x in (series.data.get('skip_chapters') or [])}
+    if skip:
+        out = [c for c in out if c['key'] not in skip]
+    return out
 
 
 def patch_toml_section(path: Path, section: str, values: dict) -> None:

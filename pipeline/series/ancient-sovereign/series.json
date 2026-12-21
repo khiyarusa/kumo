@@ -1,0 +1,61 @@
+{
+  "id": "ancient-sovereign",
+  "kind": "comic",
+  "type": "Manhua",
+  "title_en": "The Ancient Sovereign of Eternity",
+  "title_fa": "برترین حاکم باستانی",
+  "aliases": [
+    "The Ancient Sovereign of Eternity",
+    "The Ancient Sovereign Of Eternity",
+    "Rebirth of the Ultimate Master",
+    "The Ultimate of All Ages",
+    "The Eternal Supreme",
+    "Ancient One",
+    "Still Supreme in My Second Life",
+    "برترین حاکم باستانی",
+    "تولد دوباره استاد نهایی",
+    "حاکم باستانی ابدیت"
+  ],
+  "status": "Ongoing",
+  "total_chapters": 594,
+  "skip_chapters": ["0"],
+  "hashtag": "#Ancient_Sovereign",
+  "caption_template": "#Ancient_Sovereign #Chapter_{label}\nThe Ancient Sovereign of Eternity — Chapter {label}",
+  "folder": "The Ancient Sovereign of Eternity",
+  "source": "vortex",
+  "source_id": "the-ancient-sovereign-of-eternity",
+  "source_fallback": {
+    "source": "topmanhua",
+    "source_id": "the-ancient-sovereign-of-eternity",
+    "chapters": ["587", "588", "589", "590", "591", "592", "593", "594"],
+    "overrides": {
+      "305": "https://mangadex.org/chapter/99e3d03b-e994-4fc6-a75c-52d817e7a623"
+    }
+  },
+  "glossary": "glossary.toml",
+  "bible": "story-bible.md",
+  "series_name": "The Ancient Sovereign of Eternity",
+  "translator": "KUMO Studio (v0.9.5 ultra)",
+  "delegation": "none",
+  "extraction": {
+    "mode": "slices",
+    "max_page_height": 10500,
+    "ocr_band_height": 2400,
+    "ocr_band_step": 1500,
+    "ocr_concurrency": 4,
+    "download_concurrency": 6,
+    "prefetch_ahead": 4
+  },
+  "translation": {
+    "quality": "ultra",
+    "workers": 16,
+    "render_workers": 1,
+    "min_font_floor": 8.0
+  },
+  "render": {
+    "style_preset": "manhwa",
+    "auto_condense": true,
+    "max_lines_normal": 8,
+    "colored_shouts": false
+  }
+}

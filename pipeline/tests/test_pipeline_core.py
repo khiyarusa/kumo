@@ -149,10 +149,167 @@ class DirectSourceTests(unittest.TestCase):
         self.assertEqual(len(data), 503)
         self.assertEqual(g2.call_args.kwargs.get('referer'), 'https://mangapill.com/')
 
-    def test_direct_source_only_mangapill(self):
+    def test_mangaread_chapters_parse(self):
+        html = (
+            '<li class="wp-manga-chapter "><a href="https://www.mangaread.org/manga/solo-leveling-manhwa/chapter-200/"> Chapter 200 </a><span class="chapter-release-date">31.05.2023</span></li>'
+            '<li class="wp-manga-chapter "><a href="https://www.mangaread.org/manga/solo-leveling-manhwa/chapter-93_1/"> Chapter 93 </a></li>'
+            '<li class="wp-manga-chapter "><a href="https://www.mangaread.org/manga/solo-leveling-manhwa/chapter-93_2/"> Chapter 93 </a></li>'
+            '<li class="wp-manga-chapter "><a href="https://www.mangaread.org/manga/solo-leveling-manhwa/chapter-1/"> Chapter 1 </a></li>'
+        )
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(html)) as g:
+            chs = source_direct.mangaread_chapters('solo-leveling-manhwa')
+        self.assertEqual([c['num'] for c in chs], [200, 93, 1])
+        self.assertEqual(chs[1]['id'], 'https://www.mangaread.org/manga/solo-leveling-manhwa/chapter-93_1/')
+        self.assertEqual(chs[1]['label'], 'Chapter 93')
+        self.assertEqual(g.call_args.args[1], 'https://www.mangaread.org/manga/solo-leveling-manhwa')
+
+    def test_mangaread_pages_and_image_download(self):
+        html = (
+            '<div class="page-break no-gaps"><img id="image-0" src="\n\t https://www.mangaread.org/wp-content/uploads/p/1.jpg " class="wp-manga-chapter-img"></div>'
+            '<div class="page-break no-gaps"><img id="image-1" class="wp-manga-chapter-img" data-src="//cdn.example/p/2.jpg"></div>'
+            '<img src="https://www.mangaread.org/wp-content/uploads/logo.png">'
+        )
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(html)) as g:
+            pages = source_direct.mangaread_pages('https://www.mangaread.org/manga/solo-leveling-manhwa/chapter-1/')
+        self.assertEqual(pages, ['https://www.mangaread.org/wp-content/uploads/p/1.jpg', 'https://cdn.example/p/2.jpg'])
+        self.assertEqual(g.call_args.kwargs.get('referer'), 'https://www.mangaread.org/')
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(content=b'\xff\xd8\xff' + b'0' * 500)) as g2:
+            data = source_direct.direct_image('mangaread', 'https://cdn.example/p/1.jpg')
+        self.assertEqual(len(data), 503)
+        self.assertEqual(g2.call_args.kwargs.get('referer'), 'https://www.mangaread.org/')
+
+    def test_topmanhua_chapters_parse(self):
+        html = (
+            '<div class="chapter-list main version-chap no-volumn">'
+            '<div class="wp-manga-chapter" chapter-id="596"><span><a href="https://www.topmanhua.fan/manhua/the-ancient-sovereign-of-eternity/chapter-594" data-id="596">Chapter 594</a></span><span>129</span></div>'
+            '<div class="wp-manga-chapter" chapter-id="594"><span><a href="https://www.topmanhua.fan/manhua/the-ancient-sovereign-of-eternity/chapter-592" data-id="594">Chapter 592</a></span></div>'
+            '<div class="wp-manga-chapter" chapter-id="339"><span><a href="https://www.topmanhua.fan/manhua/the-ancient-sovereign-of-eternity/chapter-1" data-id="339">Chapter 1</a></span></div>'
+            '<div class="wp-manga-chapter" chapter-id="338"><span><a href="https://www.topmanhua.fan/manhua/the-ancient-sovereign-of-eternity/chapter-0" data-id="338">Chapter 0</a></span></div>'
+            '</div>'
+        )
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(html)) as g:
+            chs = source_direct.topmanhua_chapters('the-ancient-sovereign-of-eternity')
+        self.assertEqual([c['num'] for c in chs], [594, 592, 1, 0])
+        self.assertEqual(chs[0]['label'], 'Chapter 594')
+        self.assertTrue(chs[0]['id'].endswith('/chapter-594'))
+        self.assertEqual(g.call_args.args[1], 'https://www.topmanhua.fan/manhua/the-ancient-sovereign-of-eternity')
+
+    def test_topmanhua_pages_parse_single_quotes(self):
+        html = (
+            "<div class='page-break no-gaps'><img id='manga-image-0' class='wp-manga-chapter-img img-responsive' src='https://cdn.example//zin/ch1/0.jpg' data-src='https://cdn.example//zin/ch1/0.jpg'/></div>"
+            "<div class='page-break no-gaps'><img data-src='https://img.example/ch1/1.webp' class='wp-manga-chapter-img'/></div>"
+            "<img src='https://www.topmanhua.fan/logo.png'>"
+        )
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(html)) as g:
+            pages = source_direct.topmanhua_pages('https://www.topmanhua.fan/manhua/the-ancient-sovereign-of-eternity/chapter-1')
+        self.assertEqual(pages, ['https://cdn.example//zin/ch1/0.jpg', 'https://img.example/ch1/1.webp'])
+        self.assertEqual(g.call_args.kwargs.get('referer'), 'https://www.topmanhua.fan/')
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(content=b'\xff\xd8\xff' + b'0' * 500)) as g2:
+            data = source_direct.direct_image('topmanhua', 'https://img.example/ch1/1.webp')
+        self.assertEqual(len(data), 503)
+        self.assertEqual(g2.call_args.kwargs.get('referer'), 'https://www.topmanhua.fan/')
+
+    def test_vortex_chapters_and_pages_parse(self):
+        html = (
+            '$R[85]={id:48636,slug:"chapter-588",number:588,title:"",isLocked:!1},'
+            '$R[86]={id:48635,slug:"chapter-587",number:587,title:"",isLocked:!0},'
+            '$R[87]={id:30841,slug:"chapter-300",number:300,title:"",isLocked:!1}'
+        )
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(html)) as g:
+            chs = source_direct.vortex_chapters('the-ancient-sovereign-of-eternity')
+        self.assertEqual([c['num'] for c in chs], [588, 587, 300])
+        self.assertEqual(chs[0]['id'], 'https://vortexscans.org/series/the-ancient-sovereign-of-eternity/chapter-588')
+        self.assertTrue(g.call_args.args[1].endswith('/series/the-ancient-sovereign-of-eternity'))
+        page_html = (
+            '<img src="https://storage.vortexscans.org/upload/series/featured/x/cover.png">'
+            '<div class="comic-images-wrapper reader-mode-strip">'
+            '<figure><img src="https://storage.vortexscans.org/upload/series/s/a/page-0001.webp"></figure>'
+            '<figure><img src="https://storage.vortexscans.org/upload/series/s/a/page-0002.webp"></figure>'
+            '</div>'
+        )
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(page_html)) as g2:
+            pages = source_direct.vortex_pages(chs[0]['id'])
+        self.assertEqual(pages, ['https://storage.vortexscans.org/upload/series/s/a/page-0001.webp',
+                                 'https://storage.vortexscans.org/upload/series/s/a/page-0002.webp'])
+        self.assertEqual(g2.call_args.kwargs.get('referer'), 'https://vortexscans.org/')
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(content=b'\xff\xd8\xff' + b'0' * 500)) as g3:
+            data = source_direct.direct_image('vortex', pages[0])
+        self.assertEqual(len(data), 503)
+        self.assertEqual(g3.call_args.kwargs.get('referer'), 'https://vortexscans.org/')
+
+    def test_mangadex_pages_at_home(self):
+        class _JsonResp:
+            text = ''
+            content = b''
+            def __init__(self, payload):
+                self._payload = payload
+            def json(self):
+                return self._payload
+        payload = {
+            'baseUrl': 'https://node.mangadex.network',
+            'chapter': {'hash': 'abc123', 'data': ['1.png', '2.png'], 'dataSaver': ['1.jpg']},
+        }
+        with mock.patch.object(source_direct, '_get', return_value=_JsonResp(payload)) as g:
+            pages = source_direct.mangadex_pages('https://mangadex.org/chapter/99e3d03b-e994-4fc6-a75c-52d817e7a623')
+        self.assertEqual(pages, ['https://node.mangadex.network/data/abc123/1.png',
+                                 'https://node.mangadex.network/data/abc123/2.png'])
+        self.assertIn('/at-home/server/99e3d03b-e994-4fc6-a75c-52d817e7a623', g.call_args.args[1])
+        self.assertEqual(g.call_args.args[0].headers.get('user-agent'), source_direct.MANGADEX_UA)
+        with mock.patch.object(source_direct, '_get', return_value=self._Resp(content=b'\xff\xd8\xff' + b'0' * 500)) as g2:
+            data = source_direct.direct_image('mangadex', pages[0])
+        self.assertEqual(len(data), 503)
+        self.assertEqual(g2.call_args.args[0].headers.get('user-agent'), source_direct.MANGADEX_UA)
+
+    def test_direct_source_support(self):
         from common import _direct_enabled
         self.assertTrue(_direct_enabled('mangapill'))
+        self.assertTrue(_direct_enabled('mangaread'))
+        self.assertTrue(_direct_enabled('topmanhua'))
+        self.assertTrue(_direct_enabled('vortex'))
         self.assertFalse(_direct_enabled('thunderscans'))
+
+    def test_series_chapter_list_fallback_and_overrides(self):
+        import common
+        s = Series(base=Path('/tmp'), data={
+            'id': 'x', 'kind': 'comic', 'title_en': 'X', 'source': 'vortex', 'source_id': 'slug',
+            'source_fallback': {'source': 'topmanhua', 'source_id': 'slug', 'chapters': ['3'],
+                                'overrides': {'2': 'https://mangadex.org/chapter/abc'}},
+            'skip_chapters': ['0'],
+        }, dir=Path('/tmp'))
+
+        def fake_chapters(self, source, source_id):
+            if source == 'vortex':
+                return [{'id': 'https://vortexscans.org/series/slug/chapter-3', 'num': 3, 'label': 'Chapter 3'},
+                        {'id': 'https://vortexscans.org/series/slug/chapter-2', 'num': 2, 'label': 'Chapter 2'},
+                        {'id': 'https://vortexscans.org/series/slug/chapter-1', 'num': 1, 'label': 'Chapter 1'}]
+            return [{'id': 'https://www.topmanhua.fan/manhua/slug/chapter-4', 'num': 4, 'label': 'Chapter 4'},
+                    {'id': 'https://www.topmanhua.fan/manhua/slug/chapter-3', 'num': 3, 'label': 'Chapter 3'},
+                    {'id': 'https://www.topmanhua.fan/manhua/slug/chapter-0', 'num': 0, 'label': 'Chapter 0'}]
+
+        with mock.patch.object(common.Kuru, 'chapters', fake_chapters):
+            out = common.series_chapter_list(s, env={})
+        self.assertEqual([c['key'] for c in out], ['1', '2', '3', '4'])
+        # chapter 3 overridden by fallback; chapter 4 filled from fallback; chapter 2 via override; 0 skipped
+        self.assertIn('topmanhua.fan', out[2]['id'])
+        self.assertIn('topmanhua.fan', out[3]['id'])
+        self.assertEqual(out[1]['id'], 'https://mangadex.org/chapter/abc')
+
+    def test_series_chapter_list_skips_configured_chapters(self):
+        import common
+        s = Series(base=Path('/tmp'), data={'id': 'x', 'kind': 'comic', 'title_en': 'X', 'source': 'topmanhua',
+                                            'source_id': 'the-ancient-sovereign-of-eternity', 'skip_chapters': ['0']},
+                   dir=Path('/tmp'))
+        raw = [{'id': 'c2', 'num': 2, 'label': 'Chapter 2'}, {'id': 'c1', 'num': 1, 'label': 'Chapter 1'},
+               {'id': 'c0', 'num': 0, 'label': 'Chapter 0'}]
+        with mock.patch.object(common.Kuru, 'chapters', return_value=raw):
+            out = common.series_chapter_list(s, env={})
+        self.assertEqual([c['key'] for c in out], ['1', '2'])
+
+    def test_dominant_width_ignores_wide_credit_outlier(self):
+        from extract_comic import dominant_width
+        self.assertEqual(dominant_width([(720, 4685)] * 13 + [(600, 700), (1400, 1050)]), 720)
+        self.assertEqual(dominant_width([(800, 5000)] * 4 + [(1200, 675)]), 800)
+        self.assertEqual(dominant_width([(720, 1000), (1400, 1000)]), 1400)
 
 
 class DedupeAndCreditTests(unittest.TestCase):
@@ -183,6 +340,22 @@ class DedupeAndCreditTests(unittest.TestCase):
         self.assertIsNone(should_skip('HEY, HEY!', 'bubble', {'k': 'bubble'}, (100, 100, 240, 260), 9000))
         # white-on-black caption / multi-word free text is story content, not scanlation chrome
         self.assertIsNone(should_skip('HELP PEOPLE.', 'free', {'k': 'free', 's': 'HELP PEOPLE.'}, (507, 1155, 667, 1251), 1600))
+
+    def test_tapas_vortex_credit_and_cover_meta_filtered(self):
+        for t in [
+            'This comic is an adaptation of the novel of the same name by Taiyi Shengshui published on China Literature.',
+            'Localization Produced In Accordance with Tapas Entertainment',
+            'ART & STORY BY JACKNORWAY / A4 COMIC PRODUCED BY KUAIKAN COMICS',
+            'CONTENT ADVISORY',
+            'To be continued',
+            'Kuaikan Comics',
+            'Clean reader Fastest updates Always current',
+            'THIS CHAPTER WAS BROUGHT TO YOU BY THE VORTEX SCANS TEAM! JOIN OUR DISCORD',
+        ]:
+            self.assertIsNotNone(should_skip(t, 'free', {'k': 'free', 's': t}, (50, 50, 700, 150), 9000), t)
+        self.assertEqual(should_skip('SECOND LIFE', 'free', {'k': 'free', 's': 'SECOND LIFE'}, (100, 100, 600, 200), 9000), 'meta')
+        for t in ['THE CLASS IS NOW A SELF-STUDY!', 'WAIT A MINUTE, WHAT IS THIS...', 'VAN DIVINE INCANTATION']:
+            self.assertIsNone(should_skip(t, 'bubble' if t.endswith('!') else 'free', {'k': 'bubble' if t.endswith('!') else 'free', 's': t}, (100, 100, 600, 200), 9000), t)
 
     def test_freespeech_mode_preserved(self):
         items = [{'k': 'freespeech', 's': 'HELP PEOPLE.', 'box': [100, 100, 400, 160]}]

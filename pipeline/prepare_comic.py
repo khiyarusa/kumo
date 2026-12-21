@@ -18,8 +18,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import Paths, load_env, load_series, log, now_iso, read_json, write_json_atomic
-from filters import (LATIN_WORD_RE, box_of, clean_text, combine_text, is_system_item, overlap_ratio,
-                     should_skip)
+from filters import (FREE_META_RE, LATIN_WORD_RE, box_of, clean_text, combine_text, is_system_item,
+                     overlap_ratio, should_skip)
 
 
 def kind_for(text: str, k: str) -> str:
@@ -43,6 +43,9 @@ def filter_and_dedupe(raw_items: list[dict], page_h: int = 0, tag: str = '', ser
             stats['title-meta'] = stats.get('title-meta', 0) + 1
             continue
         k_skip = 'bubble' if k == 'freespeech' else k
+        if k == 'freespeech' and FREE_META_RE.search(s):
+            stats['meta'] = stats.get('meta', 0) + 1
+            continue
         why = should_skip(s, k_skip, {'k': k_skip, 's': s}, tuple(box), page_h)
         if why:
             stats[why] = stats.get(why, 0) + 1
@@ -292,14 +295,114 @@ def _paper_components(gray):
     return labels, stats
 
 
+_OCR_ENGINE = None
+
+
+def _local_ocr_engine():
+    """Lazy RapidOCR engine for verifying/correcting suspicious VLM boxes (optional dependency)."""
+    global _OCR_ENGINE
+    if _OCR_ENGINE is None:
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+            _OCR_ENGINE = RapidOCR()
+        except Exception:  # noqa: BLE001
+            _OCR_ENGINE = False
+    return _OCR_ENGINE or None
+
+
+def _trigrams(s: str) -> set[str]:
+    s = re.sub(r'[^a-z0-9]', '', (s or '').lower())
+    if len(s) < 3:
+        return {s} if s else set()
+    return {s[i:i + 3] for i in range(len(s) - 2)}
+
+
+def _local_text_box(im, box, text):
+    """Locate `text` in a crop around `box` using local OCR; return a precise pixel box or None."""
+    eng = _local_ocr_engine()
+    if eng is None:
+        return None
+    W, H = im.size
+    x0, y0, x1, y1 = [float(v) for v in box]
+    bw, bh = max(1.0, x1 - x0), max(1.0, y1 - y0)
+    cx0 = max(0, int(x0 - 0.55 * bw - 60))
+    cy0 = max(0, int(y0 - 0.55 * bh - 60))
+    cx1 = min(W, int(x1 + 0.55 * bw + 60))
+    cy1 = min(H, int(y1 + 0.55 * bh + 60))
+    if cx1 - cx0 < 30 or cy1 - cy0 < 30:
+        return None
+    crop = im.crop((cx0, cy0, cx1, cy1))
+    try:
+        res, _ = eng(crop, use_cls=False, box_thresh=0.3, unclip_ratio=1.8, text_score=0.3)
+    except Exception:  # noqa: BLE001
+        return None
+    lines = []
+    for item in (res or []):
+        try:
+            pts, ltxt, _score = item
+        except Exception:  # noqa: BLE001
+            continue
+        xs = [float(p[0]) + cx0 for p in pts]
+        ys = [float(p[1]) + cy0 for p in pts]
+        ltxt = clean_text(str(ltxt or ''))
+        if len(ltxt) < 2:
+            continue
+        tri = _trigrams(ltxt)
+        if not tri:
+            continue
+        lines.append({'box': [min(xs), min(ys), max(xs), max(ys)], 'txt': ltxt, 'tri': tri})
+    if not lines:
+        return None
+    target = _trigrams(text)
+    if not target:
+        return None
+    lines.sort(key=lambda l: (l['box'][1], l['box'][0]))
+    hs = sorted(max(8.0, l['box'][3] - l['box'][1]) for l in lines)
+    med_h = hs[len(hs) // 2]
+    clusters = []
+    cur = [lines[0]]
+    for l in lines[1:]:
+        pb = cur[-1]['box']
+        lb = l['box']
+        gap = lb[1] - pb[3]
+        overlap_x = min(pb[2], lb[2]) - max(pb[0], lb[0])
+        close_x = overlap_x > 0 or abs((lb[0] + lb[2]) / 2 - (pb[0] + pb[2]) / 2) < 0.6 * max(pb[2] - pb[0], lb[2] - lb[0])
+        if -med_h <= gap <= 1.1 * med_h and close_x:
+            cur.append(l)
+        else:
+            clusters.append(cur)
+            cur = [l]
+    clusters.append(cur)
+    best = None
+    for cl in clusters:
+        ctri = set().union(*(l['tri'] for l in cl))
+        if not ctri:
+            continue
+        recall = len(target & ctri) / len(target)
+        precision = len(target & ctri) / max(1, len(ctri))
+        if len(target) <= 2:
+            if recall < 0.5 or precision < 0.4:
+                continue
+        elif recall < 0.45 or precision < 0.30:
+            continue
+        score = recall * 0.7 + precision * 0.3
+        if best is None or score > best[0]:
+            ub = [min(l['box'][0] for l in cl), min(l['box'][1] for l in cl),
+                  max(l['box'][2] for l in cl), max(l['box'][3] for l in cl)]
+            best = (score, ub)
+    return best[1] if best else None
+
+
 def snap_and_promote(items: list[dict], im) -> int:
     """Snap VLM bubble boxes to the actual enclosed paper region of the speech bubble.
 
-    Vision models often return a text-area box shifted towards one corner of a bubble; centring
-    Persian text in such a box pushes it across the bubble outline. We segment light paper regions
-    enclosed by dark ink, match each word-bearing OCR item to the best overlapping bubble component
-    and use the component's body bounding box (tail trimmed). Word-bearing free/floating text on
-    light paper is promoted to a bubble with breathing room; dark floating text stays narration.
+    Vision models often return a text-area box shifted towards one corner of a bubble or even a
+    misplaced box on busy full-colour pages. We segment light paper regions enclosed by dark ink,
+    match each word-bearing OCR item to the best overlapping bubble component and use the
+    component's body bounding box (tail trimmed). Suspicious speech boxes (no plausible component,
+    large centre shift, or two items claiming the same bubble) are re-located with a local OCR pass
+    on a crop around the box (RapidOCR when available) before snapping, so translations land on the
+    right bubble without hijacking nearby white art. Floating narration stays narration.
     """
     try:
         import numpy as np
@@ -309,35 +412,19 @@ def snap_and_promote(items: list[dict], im) -> int:
     H, W = gray.shape
     labels, stats = _paper_components(gray)
     page_area = W * H
-    changed = 0
-    for it in items:
-        txt = clean_text(it.get('s', ''))
-        if not txt or not LATIN_WORD_RE.search(txt):
-            continue
-        box = it.get('box') or []
-        if len(box) != 4:
-            continue
+
+    def best_comp(box, k):
         x0 = max(0, int(box[0]))
         y0 = max(0, int(box[1]))
         x1 = min(W, int(box[2]))
         y1 = min(H, int(box[3]))
         if x1 - x0 < 2 or y1 - y0 < 2:
-            continue
-        # Long explanatory text blocks / synopsis boxes misclassified as free text: keep their
-        # rectangular box and use rectangle fitting; snapping them into the inscribed ellipse of a
-        # merged white region shrinks the type to unreadable sizes.
-        if (it.get('k') or 'bubble') != 'bubble' and len(txt) >= 120 and _is_light_box(im, (x0, y0, x1, y1)):
-            padx = (x1 - x0) * 0.04
-            pady = (y1 - y0) * 0.04
-            it['k'] = 'freespeech'
-            it['box'] = [max(0.0, x0 - padx), max(0.0, y0 - pady),
-                         min(float(W), x1 + padx), min(float(H), y1 + pady)]
-            changed += 1
-            continue
+            return None
         box_area = (x1 - x0) * (y1 - y0)
         sub = labels[y0:y1, x0:x1]
         vals, cnts = np.unique(sub[sub > 0], return_counts=True)
         best = None
+        bw, bh = x1 - x0, y1 - y0
         for v, c in zip(vals, cnts):
             c = int(c)
             st = stats.get(int(v))
@@ -349,51 +436,116 @@ def snap_and_promote(items: list[dict], im) -> int:
                 continue
             if cw * ch > 2.6 * box_area or cw * ch < 0.15 * box_area:
                 continue
-            # Free text items (titles, captions, floating lines) only snap when the component
-            # genuinely encloses most of the box; otherwise a nearby white shape (building,
-            # highlight) can hijack the box and leave part of the original English exposed.
-            min_cover = 0.30 if (it.get('k') or 'bubble') != 'bubble' else 0.10
+            min_cover = 0.30 if k != 'bubble' else 0.10
             if c < max(30, min_cover * box_area):
+                continue
+            # Reject leaky page-background regions: spiky/open bubble outlines in full-colour
+            # manhua can connect a bubble's white interior to the surrounding page paper.
+            if cw > bw * 1.5 + 24 or ch > bh * 1.5 + 24:
+                continue
+            if cx0 <= 2 and x0 > 80:
+                continue
+            if cx1 >= W - 2 and x1 < W - 80:
+                continue
+            if cy0 <= 2 and y0 > 80:
+                continue
+            if cy1 >= H - 2 and y1 < H - 80:
                 continue
             if best is None or c > best[0]:
                 best = (c, int(v), cx0, cy0, cx1, cy1)
-        if best is not None:
-            _c, cid, cx0, cy0, cx1, cy1 = best
-            m = labels[cy0:cy1, cx0:cx1] == cid
-            rowspan = m.sum(axis=1)
-            colspan = m.sum(axis=0)
-            mr = int(rowspan.max()) if rowspan.size else 0
-            mc = int(colspan.max()) if colspan.size else 0
-            if mr and mc:
-                ys = np.flatnonzero(rowspan >= 0.15 * mr)
-                xs = np.flatnonzero(colspan >= 0.15 * mc)
-                bx0 = cx0 + int(xs[0])
-                bx1 = cx0 + int(xs[-1]) + 1
-                by0 = cy0 + int(ys[0])
-                by1 = cy0 + int(ys[-1]) + 1
-            else:
-                bx0, by0, bx1, by1 = cx0, cy0, cx1, cy1
-            # Rectangular white caption/list/title boxes fill their bounding box almost fully,
-            # unlike oval speech bubbles. Render those with rectangle text fitting (kind "free")
-            # instead of the inscribed-ellipse fit meant for bubbles.
-            rectangular = False
-            rows_idx = np.flatnonzero(m.any(axis=1))
-            cols_idx = np.flatnonzero(m.any(axis=0))
-            if rows_idx.size and cols_idx.size:
-                rw = np.array([np.ptp(np.flatnonzero(m[y])) + 1 for y in rows_idx], dtype=np.float32)
-                chs = np.array([np.ptp(np.flatnonzero(m[:, x])) + 1 for x in cols_idx], dtype=np.float32)
-                row_full = float((rw >= 0.85 * rw.max()).mean())
-                col_full = float((chs >= 0.85 * chs.max()).mean())
-                rectangular = row_full >= 0.86 and col_full >= 0.86
-            bx0 = max(0, bx0 - 2)
-            by0 = max(0, by0 - 2)
-            bx1 = min(W, bx1 + 2)
-            by1 = min(H, by1 + 2)
-            it['k'] = 'freespeech' if rectangular else 'bubble'
-            it['box'] = [float(bx0), float(by0), float(bx1), float(by1)]
+        return best
+
+    def snap_box(cid, cx0, cy0, cx1, cy1):
+        m = labels[cy0:cy1, cx0:cx1] == cid
+        rowspan = m.sum(axis=1)
+        colspan = m.sum(axis=0)
+        mr = int(rowspan.max()) if rowspan.size else 0
+        mc = int(colspan.max()) if colspan.size else 0
+        if mr and mc:
+            ys = np.flatnonzero(rowspan >= 0.15 * mr)
+            xs = np.flatnonzero(colspan >= 0.15 * mc)
+            bx0 = cx0 + int(xs[0])
+            bx1 = cx0 + int(xs[-1]) + 1
+            by0 = cy0 + int(ys[0])
+            by1 = cy0 + int(ys[-1]) + 1
+        else:
+            bx0, by0, bx1, by1 = cx0, cy0, cx1, cy1
+        rectangular = False
+        rows_idx = np.flatnonzero(m.any(axis=1))
+        cols_idx = np.flatnonzero(m.any(axis=0))
+        if rows_idx.size and cols_idx.size:
+            rw = np.array([np.ptp(np.flatnonzero(m[y])) + 1 for y in rows_idx], dtype=np.float32)
+            chs = np.array([np.ptp(np.flatnonzero(m[:, x])) + 1 for x in cols_idx], dtype=np.float32)
+            row_full = float((rw >= 0.85 * rw.max()).mean())
+            col_full = float((chs >= 0.85 * chs.max()).mean())
+            rectangular = row_full >= 0.86 and col_full >= 0.86
+        bx0 = max(0, bx0 - 2)
+        by0 = max(0, by0 - 2)
+        bx1 = min(W, bx1 + 2)
+        by1 = min(H, by1 + 2)
+        return ('freespeech' if rectangular else 'bubble'), [float(bx0), float(by0), float(bx1), float(by1)]
+
+    pending = []
+    changed = 0
+    for it in items:
+        txt = clean_text(it.get('s', ''))
+        if not txt or not LATIN_WORD_RE.search(txt):
+            continue
+        box = it.get('box') or []
+        if len(box) != 4:
+            continue
+        x0 = max(0.0, float(box[0]))
+        y0 = max(0.0, float(box[1]))
+        x1 = min(float(W), float(box[2]))
+        y1 = min(float(H), float(box[3]))
+        if x1 - x0 < 2 or y1 - y0 < 2:
+            continue
+        k0 = it.get('k') or 'bubble'
+        # Long explanatory text blocks / synopsis boxes misclassified as free text: keep their
+        # rectangular box and use rectangle fitting.
+        if k0 != 'bubble' and len(txt) >= 120 and _is_light_box(im, (x0, y0, x1, y1)):
+            padx = (x1 - x0) * 0.04
+            pady = (y1 - y0) * 0.04
+            it['k'] = 'freespeech'
+            it['box'] = [max(0.0, x0 - padx), max(0.0, y0 - pady),
+                         min(float(W), x1 + padx), min(float(H), y1 + pady)]
             changed += 1
             continue
-        if (it.get('k') or 'bubble') != 'bubble':
+        base_box = [x0, y0, x1, y1]
+        best = best_comp(base_box, k0)
+        suspicious = False
+        if k0 == 'bubble':
+            if best is None:
+                suspicious = True
+            else:
+                _c, _cid, cx0, cy0, cx1, cy1 = best
+                bcx, bcy = (x0 + x1) / 2, (y0 + y1) / 2
+                ccx, ccy = (cx0 + cx1) / 2, (cy0 + cy1) / 2
+                diag = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
+                if diag > 0 and ((bcx - ccx) ** 2 + (bcy - ccy) ** 2) ** 0.5 > 0.42 * diag:
+                    suspicious = True
+        if suspicious:
+            loc = _local_text_box(im, base_box, txt)
+            if loc is not None:
+                pad = 10.0
+                lbox = [max(0.0, loc[0] - pad), max(0.0, loc[1] - pad),
+                        min(float(W), loc[2] + pad), min(float(H), loc[3] + pad)]
+                best2 = best_comp(lbox, 'bubble')
+                if best2 is not None:
+                    _c, cid2, cx0, cy0, cx1, cy1 = best2
+                    nk, nbox = snap_box(cid2, cx0, cy0, cx1, cy1)
+                    pending.append((it, nk, nbox, cid2, 'bubble', lbox))
+                else:
+                    pending.append((it, 'bubble', lbox, None, None, None))
+                continue
+            # cannot verify: never hijack to a far-away component
+            continue
+        if best is not None and not suspicious:
+            _c, cid, cx0, cy0, cx1, cy1 = best
+            nk, nbox = snap_box(cid, cx0, cy0, cx1, cy1)
+            pending.append((it, nk, nbox, cid, None, None))
+            continue
+        if k0 != 'bubble':
             if _is_light_box(im, (x0, y0, x1, y1)):
                 padx = (x1 - x0) * 0.18
                 pady = (y1 - y0) * 0.18
@@ -401,7 +553,25 @@ def snap_and_promote(items: list[dict], im) -> int:
                 it['box'] = [max(0.0, x0 - padx), max(0.0, y0 - pady),
                              min(float(W), x1 + padx), min(float(H), y1 + pady)]
                 changed += 1
+    # Never snap two different text items onto the same paper component; use the local-OCR text
+    # boxes when available, otherwise leave the original VLM boxes untouched.
+    from collections import Counter
+    used = Counter(p[3] for p in pending if p[3] is not None)
+    for it, nk, nbox, cid, fb_k, fb_box in pending:
+        if cid is not None and used[cid] == 1:
+            it['k'] = nk
+            it['box'] = nbox
+            changed += 1
+        elif cid is not None and used[cid] > 1 and fb_box is not None:
+            it['k'] = fb_k
+            it['box'] = fb_box
+            changed += 1
+        elif cid is None and nbox is not None:
+            it['k'] = nk
+            it['box'] = nbox
+            changed += 1
     return changed
+
 
 def bbox_norm(box: list[float], w: float, h: float) -> list[float] | None:
     x0 = max(0.0, min(float(w), box[0]))
@@ -523,6 +693,7 @@ def cluster_band_items(items: list[dict]) -> list[dict]:
 
 def prepare_slices(series, paths: Paths, key: str, data: dict, inp: Path, kd: Path) -> tuple[int, int, dict]:
     from PIL import Image
+    work = paths.ch(key)
     ocr_slices = data['ocr']
     n = len(ocr_slices)
     sm = data.get('slices_meta') or {}
@@ -578,6 +749,51 @@ def prepare_slices(series, paths: Paths, key: str, data: dict, inp: Path, kd: Pa
     kept, stats = filter_and_dedupe(
         [{'k': x['k'], 's': x['s'], 'box': x['box']} for x in clustered], page_h=0, tag=key, series_title=series.title_en)
 
+    # --- drop leading/trailing credit-or-meta-only source pages (cover/credits/end cards) ----
+    # Only pages where OCR found text but no story item survived filtering are dropped, so silent
+    # art pages are preserved.
+    old_yoff = list(yoff)
+    n_orig = len(ocr_slices)
+
+    def _cy(box):
+        return (box[1] + box[3]) * 0.5
+
+    def _slice_for(y):
+        si = 0
+        while si + 1 < len(old_yoff) and old_yoff[si + 1] <= y:
+            si += 1
+        return si
+
+    # Keep every raw page: cover/credit pages are often merged into the same 5000px image as the
+    # opening story panel, so dropping "meta-only" pages can silently remove story art. Credit
+    # text boxes are filtered above; untranslated cover front-matter stays as-is.
+    dropped_pages: list[int] = []
+    drop: set[int] = set()
+    if drop:
+        keep_idx = [i for i in range(n_orig) if i not in drop]
+        new_yoff = [0]
+        for i in keep_idx:
+            new_yoff.append(new_yoff[-1] + heights[i])
+        slice_shift = {}
+        pos = 0
+        for i in keep_idx:
+            slice_shift[i] = old_yoff[i] - new_yoff[pos]
+            pos += 1
+        new_kept = []
+        for it in kept:
+            si = _slice_for(_cy(it['box']))
+            if si in drop:
+                continue
+            sh = slice_shift.get(si, 0)
+            it2 = dict(it)
+            it2['box'] = [it['box'][0], max(0.0, it['box'][1] - sh), it['box'][2], max(0.0, it['box'][3] - sh)]
+            new_kept.append(it2)
+        kept = new_kept
+        ocr_slices = [ocr_slices[i] for i in keep_idx]
+        heights = [heights[i] for i in keep_idx]
+        yoff = new_yoff
+        n = len(ocr_slices)
+
     # --- choose clean seams (no kept bubble touches or crosses a slice boundary) ----------
     clean = [True] * (n - 1)
     for it in kept:
@@ -591,14 +807,18 @@ def prepare_slices(series, paths: Paths, key: str, data: dict, inp: Path, kd: Pa
     groups = []
     s = 0
     while s < n:
-        best = None
-        for e in candidates:
-            if e < s:
-                continue
-            if yoff[e + 1] - yoff[s] <= max_h:
-                best = e
-        if best is None:
-            best = next((e for e in candidates if e >= s), n - 1)
+        within = [e for e in candidates if e >= s and yoff[e + 1] - yoff[s] <= max_h]
+        if within:
+            best = max(within)
+        else:
+            nxt = next((e for e in candidates if e >= s), None)
+            if nxt is not None and yoff[nxt + 1] - yoff[s] <= int(max_h * 1.35):
+                best = nxt
+            else:
+                # no nearby clean seam: cap the page height at a slice seam rather than
+                # producing an extremely tall strip page
+                fits = [e for e in range(s, n) if yoff[e + 1] - yoff[s] <= max_h]
+                best = max(fits) if fits else s
         groups.append((s, best))
         s = best + 1
 
@@ -630,16 +850,43 @@ def prepare_slices(series, paths: Paths, key: str, data: dict, inp: Path, kd: Pa
         stem = f'{page_no:03d}'
         dst = inp / f'{stem}.jpg'
         canvas.save(dst, 'JPEG', quality=93, subsampling=0)
-        bubbles = []
+        page_items = []
         for it in kept:
             x0, y0, x1, y1 = it['box']
             cy = (y0 + y1) / 2.0
             if not (y_base <= cy <= yoff[ge + 1]):
                 continue
-            nb = bbox_norm([x0, y0 - y_base, x1, y1 - y_base], W, h_grp)
+            k = it.get('k') or ('bubble' if it.get('type') == 'speech' else 'free')
+            page_items.append({'k': k, 's': it['s'], 'box': [float(x0), float(y0 - y_base), float(x1), float(y1 - y_base)]})
+        if page_items:
+            # Vision boxes from bands can be tight/shifted around the text; snap each bubble to
+            # the actual enclosed paper component on the final page (tail trimmed, rectangles
+            # marked as free/rectangle text) exactly like the full-page path.
+            snap_and_promote(page_items, canvas)
+        bubbles = []
+        for pi in page_items:
+            txt = pi['s']
+            k = pi.get('k') or 'free'
+            if k == 'bubble':
+                # Dark/busy comic bubbles (white text on black or heavy art): paper-based
+                # cleaning is unreliable there, so render them as an opaque narration plate
+                # that fully hides the original lettering instead of leaving ghosts behind.
+                med, dark, _light = _box_light_stats(canvas, pi['box'])
+                if med < 110 or dark >= 0.45:
+                    k = 'free'
+            if k == 'free':
+                # VLM boxes for floating white-on-dark narration are often a few percent off;
+                # a slightly larger plate guarantees the original lettering is fully covered.
+                x0, y0, x1, y1 = pi['box']
+                bw, bh = max(1.0, x1 - x0), max(1.0, y1 - y0)
+                padx = min(110.0, 0.25 * bw + 12.0)
+                pady = min(60.0, 0.30 * bh + 12.0)
+                pi['box'] = [max(0.0, x0 - padx), max(0.0, y0 - pady),
+                             min(float(W), x1 + padx), min(float(h_grp), y1 + pady)]
+            nb = bbox_norm(pi['box'], W, h_grp)
             if not nb:
                 continue
-            bubbles.append({'type': it['type'], 'text': it['s'], 'bbox': nb})
+            bubbles.append({'type': kind_for(txt, k), 'text': txt, 'bbox': nb})
         write_json_atomic(inp / f'{stem}.json', {'bubbles': bubbles})
         images.append(dst.name)
         dims_out.append([int(W), int(h_grp)])
@@ -655,7 +902,8 @@ def prepare_slices(series, paths: Paths, key: str, data: dict, inp: Path, kd: Pa
     if placed != len(kept):
         ungrouped = len(kept) - placed
     return len(images), bubbles_total, {'images': images, 'dims': dims_out, 'skipped': stats,
-                                        'source_pages': n, 'groups': len(groups),
+                                        'source_pages': n, 'original_source_pages': n_orig,
+                                        'dropped_pages': dropped_pages, 'groups': len(groups),
                                         'band_items': len(raw_items), 'clustered': len(clustered),
                                         'kept': len(kept), 'ungrouped': ungrouped}
 
@@ -702,6 +950,8 @@ def main() -> None:
         'source_id': series.source_id, 'mode': mode, 'pages': pages, 'bubbles': bubbles,
         'images': info['images'], 'dims': info['dims'], 'skipped_items': info.get('skipped', {}),
         'source_pages': info.get('source_pages', pages),
+        'original_source_pages': info.get('original_source_pages', info.get('source_pages', pages)),
+        'dropped_pages': info.get('dropped_pages', []),
         'at': now_iso(),
     }
     write_json_atomic(prepare_json, meta)
