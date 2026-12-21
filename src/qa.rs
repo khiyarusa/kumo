@@ -411,15 +411,30 @@ pub fn check_bubbles_with(
             });
         }
         if fa {
-            // 2) required glossary terms
+            // 2) required glossary terms. When a longer glossary term contains a shorter one
+            // (e.g. "Kyoto Jujutsu High" vs generic "Jujutsu High" with different Persian
+            // targets), enforce only the longest matching terms so the requirements can never
+            // contradict each other.
             let tr_loose = loose(tr);
-            for (g_src, g_dst) in &cfg.style.glossary {
-                if g_src.trim().chars().count() < 2 || g_dst.trim().is_empty() {
+            let matched: Vec<(&String, &String)> = cfg
+                .style
+                .glossary
+                .iter()
+                .filter(|(g_src, g_dst)| {
+                    g_src.trim().chars().count() >= 2
+                        && !g_dst.trim().is_empty()
+                        && contains_source_term(src, g_src)
+                })
+                .collect();
+            for (g_src, g_dst) in &matched {
+                let shadowed = matched.iter().any(|(other_src, _)| {
+                    other_src.chars().count() > g_src.chars().count()
+                        && other_src.to_lowercase().contains(&g_src.to_lowercase())
+                });
+                if shadowed {
                     continue;
                 }
-                if contains_source_term(src, g_src)
-                    && !glossary_target_present(&tr_loose, &loose(g_dst))
-                {
+                if !glossary_target_present(&tr_loose, &loose(g_dst)) {
                     issues.push(QaIssue {
                         index: i,
                         kind: "glossary_missing".into(),
@@ -889,6 +904,36 @@ mod tests {
         cfg2.style.glossary.insert("aura".into(), "اورا".into());
         let bad2 = vec![bubble("The aura is strong.", "انرژی درونی قویه.", "speech")];
         assert!(check_bubbles(&bad2, &cfg2)
+            .iter()
+            .any(|i| i.kind == "glossary_missing"));
+    }
+
+    #[test]
+    fn glossary_prefers_longest_specific_place_term() {
+        let mut cfg = Config::default();
+        cfg.style
+            .glossary
+            .insert("Jujutsu High".into(), "دبیرستان جوجوتسوی توکیو".into());
+        cfg.style.glossary.insert(
+            "Kyoto Jujutsu High".into(),
+            "دبیرستان جوجوتسوی کیوتو".into(),
+        );
+        let ok = vec![bubble(
+            "KYOTO JUJUTSU HIGH SCHOOL THIRD-YEAR MOMO NISHIMIYA",
+            "مومو نیشیمیا، دانش‌آموز سال‌سوم دبیرستان جوجوتسوی کیوتو",
+            "free",
+        )];
+        assert!(
+            check_bubbles(&ok, &cfg).is_empty(),
+            "{:?}",
+            check_bubbles(&ok, &cfg)
+        );
+        let bad = vec![bubble(
+            "KYOTO JUJUTSU HIGH SCHOOL THIRD-YEAR MOMO NISHIMIYA",
+            "مومو نیشیمیا، دانش‌آموز سال‌سوم دبیرستان جوجوتسوی توکیو",
+            "free",
+        )];
+        assert!(check_bubbles(&bad, &cfg)
             .iter()
             .any(|i| i.kind == "glossary_missing"));
     }
