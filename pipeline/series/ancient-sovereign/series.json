@@ -53,6 +53,7 @@
     "min_font_floor": 8.0
   },
   "render": {
+    "quality": 85,
     "style_preset": "manhwa",
     "auto_condense": true,
     "max_lines_normal": 8,

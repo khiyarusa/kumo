@@ -56,9 +56,22 @@ def main():
             log('pull', f'list error: {e}')
             return []
 
+    def consume_remote(key: str):
+        # Delete the helper's prepared chapter + done marker after a validated import so helper
+        # disks stay bounded during long series.
+        try:
+            cmd = f'rm -rf {rem_my}/ch{key} {rem_done}/ch{key}.ok'
+            p = subprocess.run(ssh + [cmd], capture_output=True, text=True, timeout=40)
+            if p.returncode != 0:
+                log('pull', f'ch{key}: remote cleanup failed rc={p.returncode}')
+        except Exception as e:  # noqa: BLE001
+            log('pull', f'ch{key}: remote cleanup error: {e}')
+
     def pull_chapter(key: str):
         local = paths.ch(key)
         if local.exists():
+            if (local / 'extract.ok').exists() and (local / 'kumo' / 'prepare.ok').exists():
+                consume_remote(key)
             return False
         incoming.mkdir(parents=True, exist_ok=True)
         stage = incoming / f'ch{key}'
@@ -101,13 +114,28 @@ def main():
             shutil.rmtree(stage, ignore_errors=True)
             return False
         log('pull', f'ch{key}: IMPORTED from offload ({meta.get("pages")} pages / {meta.get("bubbles")} bubbles)')
+        consume_remote(key)
         return True
+
+    max_backlog = int(os.environ.get('KUMO_PULL_MAX_BACKLOG', '30'))
+
+    def local_backlog() -> int:
+        try:
+            return sum(1 for x in local_my.iterdir() if x.is_dir() and x.name.startswith('ch'))
+        except Exception:  # noqa: BLE001
+            return 0
 
     while True:
         try:
             for key in list_done():
-                if not paths.ch(key).exists():
-                    pull_chapter(key)
+                local = paths.ch(key)
+                if local.exists():
+                    if (local / 'extract.ok').exists() and (local / 'kumo' / 'prepare.ok').exists():
+                        consume_remote(key)
+                    continue
+                if local_backlog() >= max_backlog:
+                    break
+                pull_chapter(key)
         except Exception as e:  # noqa: BLE001
             log('pull', f'loop error: {e}')
         time.sleep(args.interval)

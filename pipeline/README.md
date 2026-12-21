@@ -158,6 +158,12 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
    notices, SFX/art lettering, gibberish and OCR hallucinations while keeping story dialogue and
    system text.
 
+Long-series disk backpressure: offload workers stop extracting new chapters while `OFFLOAD_MAX_DONE`
+(default 40) prepared chapters are waiting, pullers only import up to `KUMO_PULL_MAX_BACKLOG`
+(default 30) locally prepared chapter dirs, and the helper's prepared dir + done marker are consumed
+right after a validated import. `render.quality` can be lowered per series (The Ancient Sovereign of
+Eternity uses 85) to keep multi-hundred-chapter archive growth inside disk limits.
+
 Production reliability: QA / min-font findings are logged as non-blocking warnings (`qa_warnings.json`, `render_warnings.json`) so an autonomous queue never stalls on an edge case; extraction offload workers requeue transient failures with backoff; `cleanup_published.sh` (run as a systemd user service) removes published chapter work dirs to bound disk usage; helpers are optional (`delegation` can be `none`).
 
 Translation-memory fuzzy matching only accepts punctuation/spacing/elongation differences (same

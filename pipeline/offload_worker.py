@@ -157,8 +157,17 @@ def main():
         write_json_atomic(marker, {**meta, 'pushed': bool(helper_sync is not None)})
         log('W', f'ch{key}: DONE pages={meta.get("pages")} bubbles={meta.get("bubbles")} mode={meta.get("mode")}')
 
+    max_done = int(os.environ.get('OFFLOAD_MAX_DONE', '40'))
+
     def worker(wid: int):
         while True:
+            while True:
+                with qlock:
+                    if idx[0] >= len(queue):
+                        return
+                if len(list(done_dir.glob('ch*.ok'))) < max_done:
+                    break
+                time.sleep(15)
             with qlock:
                 if idx[0] >= len(queue):
                     return
