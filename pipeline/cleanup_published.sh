@@ -8,5 +8,5 @@ while true; do
       rm -rf "$d"
     fi
   done
-  sleep 180
+  sleep 60
 done

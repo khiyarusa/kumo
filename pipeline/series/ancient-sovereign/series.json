@@ -18,7 +18,9 @@
   ],
   "status": "Ongoing",
   "total_chapters": 594,
-  "skip_chapters": ["0"],
+  "skip_chapters": [
+    "0"
+  ],
   "hashtag": "#Ancient_Sovereign",
   "caption_template": "#Ancient_Sovereign #Chapter_{label}\nThe Ancient Sovereign of Eternity — Chapter {label}",
   "folder": "The Ancient Sovereign of Eternity",
@@ -27,7 +29,16 @@
   "source_fallback": {
     "source": "topmanhua",
     "source_id": "the-ancient-sovereign-of-eternity",
-    "chapters": ["587", "588", "589", "590", "591", "592", "593", "594"],
+    "chapters": [
+      "587",
+      "588",
+      "589",
+      "590",
+      "591",
+      "592",
+      "593",
+      "594"
+    ],
     "overrides": {
       "305": "https://mangadex.org/chapter/99e3d03b-e994-4fc6-a75c-52d817e7a623"
     }
@@ -44,16 +55,17 @@
     "ocr_band_step": 1500,
     "ocr_concurrency": 4,
     "download_concurrency": 6,
-    "prefetch_ahead": 4
+    "prefetch_ahead": 4,
+    "render_width": 640
   },
   "translation": {
     "quality": "ultra",
     "workers": 16,
-    "render_workers": 1,
+    "render_workers": 2,
     "min_font_floor": 8.0
   },
   "render": {
-    "quality": 85,
+    "quality": 80,
     "style_preset": "manhwa",
     "auto_condense": true,
     "max_lines_normal": 8,

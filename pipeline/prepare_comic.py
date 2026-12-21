@@ -849,7 +849,16 @@ def prepare_slices(series, paths: Paths, key: str, data: dict, inp: Path, kd: Pa
             canvas.paste(im, (0, yoff[si] - y_base))
         stem = f'{page_no:03d}'
         dst = inp / f'{stem}.jpg'
-        canvas.save(dst, 'JPEG', quality=93, subsampling=0)
+        render_w = int(series.extraction.get('render_width') or 0)
+        out_w, out_h = W, h_grp
+        canvas_save = canvas
+        if render_w and W > render_w:
+            # Downscale the KUMO input page (sidecar bboxes are normalized 0..1000, so they stay
+            # valid) to bound output PDF size / render time on very long manhua series.
+            out_w = render_w
+            out_h = max(1, int(round(h_grp * render_w / float(W))))
+            canvas_save = canvas.resize((out_w, out_h), Image.LANCZOS)
+        canvas_save.save(dst, 'JPEG', quality=93, subsampling=0)
         page_items = []
         for it in kept:
             x0, y0, x1, y1 = it['box']
@@ -889,7 +898,7 @@ def prepare_slices(series, paths: Paths, key: str, data: dict, inp: Path, kd: Pa
             bubbles.append({'type': kind_for(txt, k), 'text': txt, 'bbox': nb})
         write_json_atomic(inp / f'{stem}.json', {'bubbles': bubbles})
         images.append(dst.name)
-        dims_out.append([int(W), int(h_grp)])
+        dims_out.append([int(out_w), int(out_h)])
         bubbles_total += len(bubbles)
     # sanity: every kept bubble must land in exactly one group
     placed = 0
