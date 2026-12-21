@@ -29,11 +29,13 @@
   "translation": {
     "quality": "ultra",
     "workers": 16,
-    "render_workers": 1
+    "render_workers": 1,
+    "min_font_floor": 8.0
   },
   "render": {
     "style_preset": "manga",
     "auto_condense": true,
-    "max_lines_normal": 8
+    "max_lines_normal": 8,
+    "colored_shouts": false
   }
 }

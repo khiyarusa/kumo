@@ -53,23 +53,30 @@ def is_sfx_text(s, k='bubble'):
     letters = re.findall(r'[A-Za-z]+', raw.lower())
     if not letters:
         return False
-    words = re.findall(r'[a-z]+', raw.lower())
+    low = raw.lower()
+    words = re.findall(r'[a-z]+', low)
     joined = ''.join(letters)
-    # all words are known onomatopoeia / short interjection syllables
+    # all words are known onomatopoeia / short interjection syllables.
+    # Bubbles: only treat multi-word text as SFX when every word is a real sound root
+    # (not common short dialogue like "HEY, HEY!" / "NO, PROB-ABLY NOT.").
     if words and all(w in SFX_ROOT_WORDS or w in SFX_SHORT_SYLLABLES for w in words):
-        # avoid treating a real short line like "Hey" as sfx on bubbles
-        if k != 'bubble' or len(words) >= 2 or any(re.search(r'(.)\1', w) for w in words) or words[0] in SFX_ROOT_WORDS:
+        if k != 'bubble':
+            return True
+        if len(words) == 1:
+            return True
+        if all(w in SFX_ROOT_WORDS for w in words):
             return True
     # elongated sounds (grrrr, keeeeek, haaa, shhh, zzz)
     if re.search(r'(.)\1{2,}', joined):
-        if k != 'bubble' or raw.islower() or core in SFX_WORDS:
+        if k != 'bubble' or low.islower() or core in SFX_WORDS:
             return True
-    # hyphenated transliterated sound syllables (Kee-eok, ee-eok, Kee-e-e-e-e-ek)
-    has_hyphen_sound = bool(re.search(r'[a-z]-[a-z]', raw.lower())) or (',' in raw and len(words) >= 2 and len(joined) <= 24)
-    parts = [p for p in re.split(r'[-\s,،.]+', raw.lower()) if p]
+    # hyphenated transliterated sound syllables (Kee-eok, ee-eok, Kee-e-e-e-e-ek).
+    # Real hyphenated line-break words (ANY-WAY, PROB-ABLY) are ordinary dialogue.
+    has_hyphen_sound = bool(re.search(r'[a-z]-[a-z]', low))
+    parts = [p for p in re.split(r'[-\s,،.]+', low) if p]
     if has_hyphen_sound and len(parts) >= 2 and all(re.fullmatch(r'[a-z]+', p) for p in parts):
         if len(joined) <= 24 and all(len(p) <= 6 for p in parts):
-            if raw.islower() or all(p in SFX_SHORT_SYLLABLES or re.search(r'(.)\1', p) or len(p) <= 4 for p in parts):
+            if all(p in SFX_SHORT_SYLLABLES or len(p) <= 2 or re.search(r'(.)\1', p) for p in parts):
                 return True
     return False
 
@@ -78,7 +85,7 @@ def is_sfx_text(s, k='bubble'):
 CREDIT_RE = re.compile(
     r'(WEBTOON|FLAME-?SCANS?|SCANLATION|SUPPORT\s*&\s*JOIN|DISCORD|PATREON|PAYPAL|MANGADEX|'
     r'\bTRANSLATOR\b|\bPROOFREADER\b|\bCLEANER\b|REDRAWER|\bTYPESETTER\b|QUALITY\s*CHECKER|'
-    r'\bRAWS?\b|^CHAPTER\s*:|^SERIES\s*:|^CH\.\s*\d+|PLEASE\s+SUPPORT|PLEASE\s+CONSIDER|'
+    r'\bRAWS\b|^CHAPTER\s*:|^SERIES\s*:|^CH\.\s*\d+|PLEASE\s+SUPPORT|PLEASE\s+CONSIDER|'
     r'\bDONAT|\bOFFICIAL\s+VERSION\b|REAL\s+MERCH|FLAME-?SCANS?\.COM|HTTPS?://|WWW\.|'
     r'\bT\.ME/|INSTAGRAM|TWITTER|D&C\s+WEBTOON|PLEASE\s+READ|READ\s+ON|MERCH\b|'
     r'\bCOPYRIGHT\b|PUBLISHED\s+BY|UNAUTHORIZED\s+REPRODUCTION|ALL\s+RIGHTS\s+RESERVED|ISBN|'
@@ -167,9 +174,11 @@ def should_skip(s, k, item, box_abs, page_h=0):
         return 'credit'
     if k != 'bubble' and is_sfx_text(raw, k):
         return 'sfx'
-    if k == 'bubble' and is_sfx_text(raw, k) and box_abs and len(raw.split()) <= 2:
+    if (k == 'bubble' and is_sfx_text(raw, k) and box_abs and len(raw.split()) == 1
+            and not re.search(r'[.?!…]', raw)):
         # tall/near-square stylised SFX lettering (diagonal screams etc.) cannot be cleaned
-        # reliably without damaging the bubble outline/art; leave the original art SFX alone
+        # reliably without damaging the bubble outline/art; leave the original art SFX alone.
+        # Multi-word chuckles / ellipsis reactions ("HEH ...") are dialogue and stay translated.
         bw = box_abs[2] - box_abs[0]
         bh = box_abs[3] - box_abs[1]
         if bh > bw * 0.72:
@@ -191,14 +200,16 @@ def should_skip(s, k, item, box_abs, page_h=0):
         if chars >= 4 and (w * h) / chars < 130 and not system:
             return 'hallucination'
     if not system and k != 'bubble':
-        # tiny/huge free-art text (logos, page numbers, decorative marks)
+        # tiny/huge free-art text (logos, page numbers, decorative marks); keep small dialogue
         if box_abs:
             w = box_abs[2] - box_abs[0]
             h = box_abs[3] - box_abs[1]
-            if w < 64 or h < 22 or (w * h) > 350000:
+            if w < 24 or h < 12 or (w * h) > 450000:
                 return 'free-size'
-        # short all-caps art labels without lowercase (scanlation tags, UI chrome)
-        if len(raw) <= 22 and re.fullmatch(r"[A-Z0-9][A-Z0-9' .!?\-]*", raw) and not any(c.islower() for c in raw):
+        # short all-caps art labels without lowercase (scanlation tags, UI chrome).
+        # Exclamations/questions are dialogue or story text, not chrome.
+        if (len(raw.split()) == 1 and len(raw) <= 22 and not re.search(r'[?!]', raw)
+                and re.fullmatch(r"[A-Z0-9][A-Z0-9'.\-]*", raw) and not any(c.islower() for c in raw)):
             return 'free-caps'
     return None
 

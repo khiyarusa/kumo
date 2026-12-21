@@ -18,14 +18,20 @@ import requests
 DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-1214-free'
 DEFAULT_BASE = 'https://api.tokenrouter.com/v1'
 PROMPT = (
-    'This is a manga/manhwa page band (or full page). Find every speech bubble or narration box '
-    'that contains words. For each one return the bounding box of the ENTIRE BUBBLE/BOX including '
-    'its outline (not just the text) as [x0,y0,x1,y1] normalized 0-1000 relative to THIS image, '
-    'the exact English text inside as "s" (multiple lines joined with spaces, no translation), and '
-    '"k": "bubble" for a speech bubble or "free" for narration/floating text. List each bubble '
-    'exactly once in top-to-bottom reading order (never duplicate), skip pure sound effects without '
-    'words. Return ONLY a JSON array like '
-    '[{"b":[100,200,500,380],"k":"bubble","s":"Hello there."}]. No markdown, no commentary.'
+    'You are a precise manga OCR engine. Read ALL printed text blocks on this page that contain '
+    'words and carry story or information: '
+    '- speech and thought bubbles, including small ones like "HUH?", "?!", short reactions; '
+    '- narration and caption boxes, including white-on-black captions; '
+    '- chapter title banners/headers such as "CHAPTER 4: GIRL OF STEEL"; '
+    '- informational panels, bullet lists, notes, signs and labels with story text; '
+    '- bonus/extra strip titles. '
+    'Ignore only stylized sound-effect lettering (BAM, WHOOSH, KRAAK), logos, credits and page '
+    'numbers. For each block return the tight bounding box of the whole block/box/bubble as '
+    '[x0,y0,x1,y1] normalized 0-1000 relative to THIS image, k: "bubble" for outlined '
+    'speech/thought bubbles, "box" for rectangular caption/title/list/note blocks, "free" for '
+    'text directly over art, and s: exact English text (join lines with spaces, preserve '
+    'punctuation, no translation). List each block exactly once top-to-bottom. Return ONLY a JSON '
+    'array like [{"b":[100,200,500,380],"k":"bubble","s":"Hello there."}]. No markdown, no commentary.'
 )
 
 
@@ -89,8 +95,9 @@ def _parse_items(content: str, w: int, h: int) -> list[dict] | None:
         px[3] = max(0.0, min(float(h), px[3]))
         if px[2] - px[0] < 2 or px[3] - px[1] < 2:
             continue
-        k = str(it.get('k') or 'bubble').strip().lower()
-        kind = 'bubble' if k.startswith('bub') or k in ('oval', 'speech') else 'free'
+        k = str(it.get('k') or 'bubble').strip().lower().replace('_', ' ').replace('-', ' ')
+        bubble_like = any(w in k for w in ('bubble', 'speech', 'dialogue', 'talk', 'shout', 'oval', 'balloon'))
+        kind = 'bubble' if (not k or bubble_like) and 'narration' not in k and 'caption' not in k else 'free'
         items.append({'k': kind, 's': s, 't': s, 'b': [round(v, 1) for v in px],
                       'tb': [round(v, 1) for v in px]})
     return items

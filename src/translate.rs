@@ -923,7 +923,10 @@ pub fn shorten_bubbles(
     if ids.is_empty() {
         return Ok(0);
     }
-    let client = AiClient::from_config(cfg, false)?;
+    // Bound render-time shorten calls so a slow/rate-limited network never freezes a page render.
+    let mut short_cfg = cfg.clone();
+    short_cfg.ai.timeout_secs = short_cfg.ai.timeout_secs.min(20);
+    let client = AiClient::from_config(&short_cfg, false)?;
     let items: Vec<Value> = ids
         .iter()
         .map(|&i| {

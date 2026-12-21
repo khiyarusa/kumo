@@ -31,15 +31,18 @@ impl Bubble {
     pub fn effective_kind(&self) -> &str {
         let k = self.kind.trim().to_lowercase();
         match k.as_str() {
-            "speech" | "narration" | "thought" | "system" | "sfx" | "shout" => match k.as_str() {
-                "speech" => "speech",
-                "narration" => "narration",
-                "thought" => "thought",
-                "system" => "system",
-                "sfx" => "sfx",
-                "shout" => "shout",
-                _ => "speech",
-            },
+            "speech" | "narration" | "thought" | "system" | "sfx" | "shout" | "free" => {
+                match k.as_str() {
+                    "speech" => "speech",
+                    "narration" => "narration",
+                    "thought" => "thought",
+                    "system" => "system",
+                    "sfx" => "sfx",
+                    "shout" => "shout",
+                    "free" => "free",
+                    _ => "speech",
+                }
+            }
             _ => "speech",
         }
     }
@@ -163,13 +166,12 @@ pub fn classify_bubble(b: &Bubble) -> Style {
     let upper = raw.chars().filter(|c| c.is_uppercase()).count();
     let chars_len = raw.chars().count();
     let bangs = raw.matches('!').count();
-    // Shouts are short, punchy lines. Long all-caps narration/caption boxes often contain
-    // a quoted exclamation ("I SAW THE LIGHT!") but are not shouts; styling them as huge
-    // display lettering with a 4-line cap shrank them into unreadable tiny red text.
-    if raw.contains('!')
-        && chars_len <= 90
-        && (((upper * 100 / letters) >= 65 && letters >= 3) || bangs >= 2)
-    {
+    // Shouts are short, punchy lines. Manga lettering is all-caps, so a normal sentence ending
+    // with a single '!' must stay black body text; only multiple bangs or very short commands
+    // get the red display style.
+    let all_caps = (upper * 100 / letters) >= 65 && letters >= 3;
+    let ends_bang = raw.trim_end().ends_with('!');
+    if bangs >= 2 || (ends_bang && all_caps && chars_len <= 12) {
         return Style::Shout;
     }
     if kind == "narration" {
@@ -283,5 +285,21 @@ mod tests {
             ..long.clone()
         };
         assert_eq!(classify_bubble(&double), Style::Shout);
+        // Manga lettering is all-caps: a normal sentence ending in '!' is not a red shout bubble.
+        let sentence = Bubble {
+            text: "YOU'RE CURSED, SO I WILL EXORCISE YOU!".into(),
+            ..long.clone()
+        };
+        assert_eq!(classify_bubble(&sentence), Style::Normal);
+        let panic = Bubble {
+            text: "WHAT SHOULD I DO?!".into(),
+            ..long.clone()
+        };
+        assert_eq!(classify_bubble(&panic), Style::Normal);
+        let crap = Bubble {
+            text: "CRAP!".into(),
+            ..long.clone()
+        };
+        assert_eq!(classify_bubble(&crap), Style::Shout);
     }
 }

@@ -60,8 +60,42 @@ fn blend_layer_rgba(dst: &mut RgbaImage, layer: &RgbaImage, ox: i32, oy: i32) {
 pub struct FitResult {
     pub size: f32,
     pub width: f32,
+    /// Layout width used for wrapping (smaller than the box for ellipse fitting).
+    pub layout_w: f32,
     /// false when even the minimum font size overflows the box (text would be clipped/too tall)
     pub fits: bool,
+}
+
+/// True when no line break splits a word in half (e.g. «بیمارستان» broken as «بیمارس / تان»).
+fn layout_keeps_words(buffer: &Buffer, text: &str) -> bool {
+    let mut parts: Vec<(usize, usize, usize)> = Vec::new();
+    for (li, run) in buffer.layout_runs().enumerate() {
+        for g in run.glyphs {
+            if g.end > g.start {
+                parts.push((g.start, g.end, li));
+            }
+        }
+    }
+    parts.sort_by_key(|p| (p.0, p.2));
+    let bytes = text.as_bytes();
+    let mut prev: Option<(usize, usize, usize)> = None;
+    for (s, e, li) in parts {
+        if let Some((_ps, pe, pl)) = prev {
+            if li != pl && s >= pe {
+                let a = pe.min(bytes.len());
+                let b = s.min(bytes.len());
+                if !bytes[a..b].iter().any(|c| (*c as char).is_whitespace()) {
+                    return false;
+                }
+            }
+            if s >= pe {
+                prev = Some((s, e, li));
+            }
+        } else {
+            prev = Some((s, e, li));
+        }
+    }
+    true
 }
 
 impl TextEngine {
@@ -128,51 +162,156 @@ impl TextEngine {
         line_factor: f32,
         max_lines: usize,
     ) -> FitResult {
+        self.fit_inner(
+            text,
+            box_w,
+            box_h,
+            family,
+            weight,
+            max_size,
+            min_size,
+            line_factor,
+            max_lines,
+            false,
+        )
+    }
+
+    /// Like [`fit`](Self::fit), but every laid-out line must also stay inside the ellipse
+    /// inscribed in the box (speech bubbles are oval/cloud-shaped, so text touching the
+    /// bounding-box corners would cross the bubble outline).
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit_ellipse(
+        &mut self,
+        text: &str,
+        box_w: f32,
+        box_h: f32,
+        family: &str,
+        weight: u16,
+        max_size: f32,
+        min_size: f32,
+        line_factor: f32,
+        max_lines: usize,
+    ) -> FitResult {
+        self.fit_inner(
+            text,
+            box_w,
+            box_h,
+            family,
+            weight,
+            max_size,
+            min_size,
+            line_factor,
+            max_lines,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fit_inner(
+        &mut self,
+        text: &str,
+        box_w: f32,
+        box_h: f32,
+        family: &str,
+        weight: u16,
+        max_size: f32,
+        min_size: f32,
+        line_factor: f32,
+        max_lines: usize,
+        ellipse: bool,
+    ) -> FitResult {
         let w_avail = box_w.max(8.0);
         let h_avail = box_h.max(8.0);
-        let test = |this: &mut Self, size: f32| -> (f32, f32, bool) {
-            let b = this.make_buffer(text, w_avail, size, family, weight, line_factor);
-            let lines = b.layout_runs().count().max(1);
-            let (w, h) = Self::measure(&b);
-            (
-                w,
-                h,
-                w <= w_avail + 0.5 && h <= h_avail + 0.5 && lines <= max_lines.max(1),
-            )
+        let lo_min = min_size.max(6.0);
+        let rx = w_avail * 0.5;
+        let ry = h_avail * 0.5;
+        // For ovals, lines near the top/bottom must be shorter than lines in the middle. Try a
+        // few wrapping widths so the text block can take an oval-friendly shape and keep the
+        // largest font that still stays inside the ellipse.
+        let widths: &[f32] = if ellipse {
+            &[1.0, 0.88, 0.78, 0.68, 0.58]
+        } else {
+            &[1.0]
         };
-        let mut lo = min_size.max(6.0);
-        let mut hi = max_size.max(lo);
-        let (w0, _h0, ok0) = test(self, lo);
-        if !ok0 {
-            return FitResult {
-                size: lo,
-                width: w0,
-                fits: false,
+        let mut best: Option<FitResult> = None;
+        for &wf in widths {
+            let lw = (w_avail * wf).max(8.0);
+            let test = |this: &mut Self, size: f32| -> bool {
+                let b = this.make_buffer(text, lw, size, family, weight, line_factor);
+                let lines = b.layout_runs().count().max(1);
+                let (w, h) = Self::measure(&b);
+                if w > lw + 0.75 || h > h_avail + 0.5 || lines > max_lines.max(1) {
+                    return false;
+                }
+                if !layout_keeps_words(&b, text) {
+                    return false;
+                }
+                if ellipse {
+                    let oy = (h_avail - h) * 0.5;
+                    for run in b.layout_runs() {
+                        let top = oy + run.line_top;
+                        let bottom = top + run.line_height;
+                        let dy = (top - ry).abs().max((bottom - ry).abs());
+                        let nx = (run.line_w * 0.5) / rx;
+                        let ny = dy / ry;
+                        if nx * nx + ny * ny > 0.94 {
+                            return false;
+                        }
+                    }
+                }
+                true
             };
-        }
-        let mut best = lo;
-        let mut best_ok = true;
-        for _ in 0..12 {
-            let mid = (lo + hi) * 0.5;
-            let (_, _, ok) = test(self, mid);
-            if ok {
-                best = mid;
-                best_ok = true;
-                lo = mid;
-            } else {
-                hi = mid;
+            let mut lo = lo_min;
+            let mut hi = max_size.max(lo);
+            let ok0 = test(self, lo);
+            if !ok0 {
+                if best.is_none() {
+                    let b = self.make_buffer(text, lw, lo, family, weight, line_factor);
+                    let (w, _) = Self::measure(&b);
+                    best = Some(FitResult {
+                        size: lo,
+                        width: w,
+                        layout_w: lw,
+                        fits: false,
+                    });
+                }
+                continue;
             }
-            if hi - lo < 0.5 {
-                break;
+            let mut best_size = lo;
+            for _ in 0..12 {
+                let mid = (lo + hi) * 0.5;
+                if test(self, mid) {
+                    best_size = mid;
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+                if hi - lo < 0.5 {
+                    break;
+                }
+            }
+            let b = self.make_buffer(text, lw, best_size, family, weight, line_factor);
+            let (w, _) = Self::measure(&b);
+            let cand = FitResult {
+                size: best_size,
+                width: w,
+                layout_w: lw,
+                fits: true,
+            };
+            if best
+                .as_ref()
+                .map(|b| !b.fits || cand.size > b.size + 0.25)
+                .unwrap_or(true)
+            {
+                best = Some(cand);
             }
         }
-        let b = self.make_buffer(text, w_avail, best, family, weight, line_factor);
-        let (w, _h) = Self::measure(&b);
-        FitResult {
-            size: best,
-            width: w,
-            fits: best_ok,
-        }
+        best.unwrap_or(FitResult {
+            size: lo_min,
+            width: 0.0,
+            layout_w: w_avail,
+            fits: false,
+        })
     }
 
     /// Draw centred text inside `rect`; returns the chosen font size and whether it fits at `min_size`.
@@ -193,27 +332,111 @@ impl TextEngine {
         shadow: bool,
         outline: Option<[u8; 4]>,
     ) -> (f32, bool) {
-        if text.trim().is_empty() {
-            return (0.0, true);
-        }
-        let fit = self.fit(
+        self.draw_fitted_checked_inner(
+            img,
             text,
-            rect.w,
-            rect.h,
+            rect,
             family,
             weight,
+            color,
             max_size,
             min_size,
             line_factor,
             max_lines,
-        );
-        let buffer = self.make_buffer(text, rect.w, fit.size, family, weight, line_factor);
+            shadow,
+            outline,
+            false,
+        )
+    }
+
+    /// Like [`draw_fitted_checked`](Self::draw_fitted_checked) but fits text inside the ellipse
+    /// inscribed in `rect` (speech bubbles), preventing glyphs from crossing the bubble outline.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_fitted_ellipse(
+        &mut self,
+        img: &mut RgbaImage,
+        text: &str,
+        rect: Rect,
+        family: &str,
+        weight: u16,
+        color: [u8; 4],
+        max_size: f32,
+        min_size: f32,
+        line_factor: f32,
+        max_lines: usize,
+        shadow: bool,
+        outline: Option<[u8; 4]>,
+    ) -> (f32, bool) {
+        self.draw_fitted_checked_inner(
+            img,
+            text,
+            rect,
+            family,
+            weight,
+            color,
+            max_size,
+            min_size,
+            line_factor,
+            max_lines,
+            shadow,
+            outline,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_fitted_checked_inner(
+        &mut self,
+        img: &mut RgbaImage,
+        text: &str,
+        rect: Rect,
+        family: &str,
+        weight: u16,
+        color: [u8; 4],
+        max_size: f32,
+        min_size: f32,
+        line_factor: f32,
+        max_lines: usize,
+        shadow: bool,
+        outline: Option<[u8; 4]>,
+        ellipse: bool,
+    ) -> (f32, bool) {
+        if text.trim().is_empty() {
+            return (0.0, true);
+        }
+        let fit = if ellipse {
+            self.fit_ellipse(
+                text,
+                rect.w,
+                rect.h,
+                family,
+                weight,
+                max_size,
+                min_size,
+                line_factor,
+                max_lines,
+            )
+        } else {
+            self.fit(
+                text,
+                rect.w,
+                rect.h,
+                family,
+                weight,
+                max_size,
+                min_size,
+                line_factor,
+                max_lines,
+            )
+        };
+        let layout_w = if ellipse { fit.layout_w } else { rect.w };
+        let buffer = self.make_buffer(text, layout_w, fit.size, family, weight, line_factor);
         let (_tw, th) = Self::measure(&buffer);
-        let ox = rect.x;
+        let ox = rect.x + (rect.w - layout_w) * 0.5;
         let oy = rect.y + (rect.h - th) / 2.0;
         if shadow {
             let sh = [0u8, 0, 0, (color[3] as f32 * 0.55) as u8];
-            self.draw_buffer(img, &buffer, ox + 1.5, oy + 1.8, rect.w, sh);
+            self.draw_buffer(img, &buffer, ox + 1.5, oy + 1.8, layout_w, sh);
         }
         if let Some(oc) = outline {
             let r = (fit.size * 0.055).clamp(1.2, 2.6);
@@ -227,10 +450,10 @@ impl TextEngine {
                 (-r * 0.72, r * 0.72),
                 (r * 0.72, r * 0.72),
             ] {
-                self.draw_buffer(img, &buffer, ox + dx, oy + dy, rect.w, oc);
+                self.draw_buffer(img, &buffer, ox + dx, oy + dy, layout_w, oc);
             }
         }
-        self.draw_buffer(img, &buffer, ox, oy, rect.w, color);
+        self.draw_buffer(img, &buffer, ox, oy, layout_w, color);
         (fit.size, fit.fits)
     }
 
@@ -511,5 +734,58 @@ mod tests {
             2,
         );
         assert!(fit2.size >= 10.0);
+    }
+
+    #[test]
+    fn ellipse_fit_keeps_lines_inside_bubble_outline() {
+        let mut te = TextEngine::new();
+        // Oval bubbles: every laid-out line's corners must stay inside the ellipse.
+        for (text, w, h) in [
+            ("صبح بخیر...", 160.0, 232.0),
+            (
+                "من به بچه‌های سال اول دبیرستان جوجوتسوی توکیو درس می‌دم.",
+                102.0,
+                129.0,
+            ),
+            ("ها؟", 50.0, 48.0),
+        ] {
+            let ell = te.fit_ellipse(text, w, h, FAMILY_NORMAL, 700, 86.5, 8.0, 1.35, 10);
+            assert!(ell.fits, "should fit {text}");
+            let b = te.make_buffer(text, ell.layout_w, ell.size, FAMILY_NORMAL, 700, 1.35);
+            let (_tw, th) = TextEngine::measure(&b);
+            let oy = (h - th) * 0.5;
+            let rx = w * 0.5;
+            let ry = h * 0.5;
+            for run in b.layout_runs() {
+                let top = oy + run.line_top;
+                let bottom = top + run.line_height;
+                let dy = (top - ry).abs().max((bottom - ry).abs());
+                let nx = (run.line_w * 0.5) / rx;
+                let ny = dy / ry;
+                assert!(nx * nx + ny * ny <= 1.0, "line exits ellipse for {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn fit_never_splits_words_across_lines() {
+        let mut te = TextEngine::new();
+        for (text, w, h) in [
+            ("باید بریم بیمارستان.", 111.0, 140.0),
+            (
+                "من به بچه‌های سال اول دبیرستان جوجوتسوی توکیو درس می‌دم.",
+                104.0,
+                131.0,
+            ),
+        ] {
+            let fit = te.fit_ellipse(text, w, h, FAMILY_NORMAL, 700, 86.5, 8.0, 1.35, 10);
+            assert!(fit.fits);
+            let b = te.make_buffer(text, fit.layout_w, fit.size, FAMILY_NORMAL, 700, 1.35);
+            assert!(
+                layout_keeps_words(&b, text),
+                "word split for {text} at size {}",
+                fit.size
+            );
+        }
     }
 }

@@ -96,9 +96,15 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
   Used automatically for gap/fallback extraction when KURU `/api/pctr` is busy/unavailable;
   tall bands are downscaled to 2400px before the vision call and boxes are mapped back to
   original pixel coordinates. Output schema is identical to KURU OCR (bubbles + boxes + text).
-  HTTP 429 rate limits are retried with `Retry-After`-aware backoff; VLM badge/item duplicates from
-  overlapping bands are merged in `prepare_comic.py` by normalised text + box proximity (genuine
-  far-apart repeated lines are preserved).
+  HTTP 429 rate limits are retried with `Retry-After`-aware backoff. The prompt also captures
+  chapter title banners, bullet lists, notes, captions and bonus/extra strip titles. For full
+  pages, `prepare_comic.py` snaps each bubble box to the actual enclosed paper component (tail
+  trimmed) and distinguishes oval speech bubbles from rectangular caption boxes; free text on
+  light backgrounds is rendered as rectangle-fitted `free` text while dark white-on-black captions
+  stay narration plates. Duplicate readings are merged by normalised text + box proximity.
+  Speech bubbles use inscribed-ellipse fitting with a word-split guard; the renderer's light-paper
+  cleaner detects leaked/open bubble interiors and never erases surrounding art. Series configs
+  can set `"render": {"colored_shouts": false}` for consistent black manga lettering.
 - `fallback`: optional alternate provider for placeholder chapters, e.g.
   `{"provider": "manhwa18", "series_url": "https://manhwa18.cc/webtoon/...", "referer": "https://manhwa18.cc/"}`.
   `extract_comic.py` detects ad-only card pages or a dead/1×1/corrupt primary page automatically and

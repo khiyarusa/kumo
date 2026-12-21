@@ -175,4 +175,37 @@ class DedupeAndCreditTests(unittest.TestCase):
                   'Production Managers Bri Nivins', 'TO SUPPORT US IN CONTINUING TO PUBLISH MORE AMAZING SERIES']:
             self.assertEqual(should_skip(t, 'bubble', {'k': 'bubble', 's': t}, (100, 100, 700, 150), 9000), 'credit', t)
         self.assertIsNone(should_skip('The editor is waiting for you outside.', 'bubble', {'k': 'bubble'}, (100, 100, 500, 180), 9000))
+        # dialogue mentioning RAW and multi-word SFX-like lines must survive
+        self.assertIsNone(should_skip('WHAT RAW STRENGTH!', 'bubble', {'k': 'bubble'}, (100, 100, 500, 180), 9000))
+        self.assertIsNone(should_skip('OOPS, I MADE A HOLE IN THE WALL...', 'bubble', {'k': 'bubble'}, (100, 100, 500, 300), 9000))
+        self.assertIsNone(should_skip('ANY-WAY...', 'bubble', {'k': 'bubble'}, (100, 100, 220, 260), 9000))
+        self.assertIsNone(should_skip("WHERE'S FUSHI-GURO?!", 'free', {'k': 'free', 's': "WHERE'S FUSHI-GURO?!"}, (90, 975, 225, 1105), 1600))
+        self.assertIsNone(should_skip('HEY, HEY!', 'bubble', {'k': 'bubble'}, (100, 100, 240, 260), 9000))
+        # white-on-black caption / multi-word free text is story content, not scanlation chrome
+        self.assertIsNone(should_skip('HELP PEOPLE.', 'free', {'k': 'free', 's': 'HELP PEOPLE.'}, (507, 1155, 667, 1251), 1600))
+
+    def test_freespeech_mode_preserved(self):
+        items = [{'k': 'freespeech', 's': 'HELP PEOPLE.', 'box': [100, 100, 400, 160]}]
+        kept, st = filter_and_dedupe(items, page_h=1600)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0]['type'], 'free')
+        self.assertEqual(st, {})
+
+    def test_promote_free_light_bubble(self):
+        try:
+            from PIL import Image
+        except Exception:
+            self.skipTest('Pillow not installed in offline test env')
+        from prepare_comic import promote_free_to_bubble
+        im = Image.new('RGB', (100, 100), (20, 20, 20))
+        for y in range(25, 75):
+            for x in range(20, 80):
+                im.putpixel((x, y), (250, 250, 250))
+        items = [
+            {'k': 'free', 's': "WHERE'S FUSHI-GURO?!", 'box': [22, 28, 78, 72]},
+            {'k': 'free', 's': 'CHAPTER 2', 'box': [0, 0, 100, 12]},
+        ]
+        self.assertEqual(promote_free_to_bubble(items, im), 1)
+        self.assertEqual(items[0]['k'], 'freespeech')
+        self.assertEqual(items[1]['k'], 'free')
 

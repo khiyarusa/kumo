@@ -212,7 +212,7 @@ fn glossary_target_present(tr_loose: &str, dst_loose: &str) -> bool {
 fn fa_number_words(token: &str) -> &'static [&'static str] {
     match token {
         "0" => &["صفر"],
-        "1" => &["یک", "اول", "یکم", "نخست", "نخستین"],
+        "1" => &["یک", "اول", "اولین", "یکم", "نخست", "نخستین"],
         "2" => &["دو", "دوم", "دومین"],
         "3" => &["سه", "سوم", "سومین"],
         "4" => &["چهار", "چهارم", "چهارمین"],
@@ -243,7 +243,30 @@ fn contains_fa_number_word(tr: &str, num: &str) -> bool {
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .collect();
-    tokens.iter().any(|t| words.iter().any(|w| t == w))
+    tokens.iter().any(|t| {
+        words.iter().any(|w| {
+            if t == w {
+                return true;
+            }
+            // Accept common Persian clitics/suffixes attached to a number word:
+            // e.g. «یکه» (یک + است colloquial), «یکی», «دوتا»، «سومی‌ها».
+            t.strip_prefix(w).is_some_and(|rest| {
+                matches!(
+                    rest,
+                    "ه" | "ی"
+                        | "ست"
+                        | "یست"
+                        | "اند"
+                        | "یم"
+                        | "ید"
+                        | "ند"
+                        | "تا"
+                        | "های"
+                        | "هایی"
+                )
+            })
+        })
+    })
 }
 
 /// Case-insensitive check that `term` appears in `hay`; ASCII edges respect word boundaries so
@@ -305,14 +328,22 @@ fn ascii_digits(s: &str) -> String {
         .collect()
 }
 
-/// Extract digit runs (e.g. "31", "172", "174").
+/// Extract digit runs (e.g. "31", "172", "174"). Thousands separators between digits
+/// (`,` `٬` `،` `'`) are ignored so "10000,000" and «۱۰٬۰۰۰٬۰۰۰» both normalize to the same
+/// numeric string instead of splitting into different digit runs.
 fn numbers_in(s: &str) -> Vec<String> {
     let ascii = ascii_digits(s);
+    let chars: Vec<char> = ascii.chars().collect();
     let mut out = Vec::new();
     let mut cur = String::new();
-    for c in ascii.chars() {
+    for (i, &c) in chars.iter().enumerate() {
         if c.is_ascii_digit() {
             cur.push(c);
+        } else if matches!(c, ',' | '٬' | '،' | '\'')
+            && !cur.is_empty()
+            && chars.get(i + 1).is_some_and(|nc| nc.is_ascii_digit())
+        {
+            continue;
         } else if !cur.is_empty() {
             out.push(std::mem::take(&mut cur));
         }
@@ -890,6 +921,52 @@ mod tests {
         let bad = vec![bubble(
             "There are 7 doors here.",
             "اینجا چند تا در هست.",
+            "speech",
+        )];
+        assert!(check_bubbles(&bad, &cfg)
+            .iter()
+            .any(|i| i.kind == "numbers_missing"));
+    }
+
+    #[test]
+    fn persian_number_word_with_clitic_satisfies_number_qa() {
+        let cfg = Config::default();
+        let ok = vec![bubble(
+            "THIS IS THE SEMI-GRADE 1 CURSED SPIRIT WE'RE RELEASING INTO THE AREA.",
+            "این روح نفرین‌شده‌ی نیمه‌درجه یکه که داریم تو منطقه رها می‌کنیم.",
+            "speech",
+        )];
+        assert!(
+            check_bubbles(&ok, &cfg).is_empty(),
+            "{:?}",
+            check_bubbles(&ok, &cfg)
+        );
+        let bad = vec![bubble(
+            "THIS IS THE SEMI-GRADE 1 CURSED SPIRIT.",
+            "این روح نفرین‌شده‌ی نیمه‌درجه‌ست.",
+            "speech",
+        )];
+        assert!(check_bubbles(&bad, &cfg)
+            .iter()
+            .any(|i| i.kind == "numbers_missing"));
+    }
+
+    #[test]
+    fn numbers_with_thousands_separators_compare_by_value() {
+        let cfg = Config::default();
+        let ok = vec![bubble(
+            "SATORU GOJO *10000,000",
+            "ساتورو گوجو ۱۰٬۰۰۰٬۰۰۰",
+            "speech",
+        )];
+        assert!(
+            check_bubbles(&ok, &cfg).is_empty(),
+            "{:?}",
+            check_bubbles(&ok, &cfg)
+        );
+        let bad = vec![bubble(
+            "SATORU GOJO *10000,000",
+            "ساتورو گوجو ۱۰٬۰۰۰",
             "speech",
         )];
         assert!(check_bubbles(&bad, &cfg)

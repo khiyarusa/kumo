@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.3 — 2026-12-20
+
+- **Renderer: shape-aware bubble typography** — speech bubbles now fit text inside the ellipse inscribed in the snapped bubble box with adaptive wrapping widths (largest readable font), reject layouts that split words across lines, and keep rectangular narration/caption boxes on rectangle fitting (`kind: "free"`). Optional `[render] colored_shouts = false` keeps manga lettering consistently black instead of turning all-caps lines red; `[render]` presets for JJK/CSM set this.
+- **Cleaner safety (no more damaged art)** — light-paper cleaning detects leaked bubble interiors (open tails / page-background bleed) and falls back to cleaning only inside the text box, so neighbouring artwork (character drawings, speed lines, borders) is never erased. Light halo extent bounded, coloured/floating text boxes are classified by dark-vs-light background sampling (dark panels get opaque narration plates).
+- **Accurate bubble boxes & complete OCR** — VLM OCR prompt now also captures chapter title banners, bullet lists, notes, captions and bonus titles; boxes are snapped to the actual enclosed paper bubble component (tail trimmed) and rectangular boxes are distinguished from ovals. Free-text on light paper becomes rectangle-fitted `free` text; dark white-on-black captions stay narration plates. Filters keep multi-word captions (`HELP PEOPLE.`), stop dropping genuine chuckles (`HEH ...`), and no longer misclassify `RAW STRENGTH` as a scanlation raw credit.
+- **Render robustness**: render-time AI auto-shorten requests are capped at 20s so a slow/rate-limited API can never freeze a page.
+- **Number QA accepts Persian clitics & thousands separators** — a Persian number word with an attached clitic/suffix (e.g. «یکه» = یک + است, «یکی»، «دوتا»، «سومی‌ها») now satisfies `numbers_missing` without false blocks, and grouped numbers (`,` / `٬` / `،` / `'`) are compared by value so «۱۰٬۰۰۰٬۰۰۰» matches `10000,000`; genuinely lost numbers still fail. Regression tests added; all 65 Rust and 16 Python tests pass.
+
 ## v0.9.2 — 2026-12-20
 
 - **Glossary QA accepts natural Persian inflection**: plural/singular stems (e.g. source «Jujutsu Sorcerers» ↔ «غیرجادوگر جوجوتسو», «Lances» ↔ «لنس»), attached prefixes, and optional ezafe/plural markers (`ی`, `ها`, `های`) now satisfy the glossary target while genuinely missing terms still fail. Fixes false `glossary_missing` QA blocks on JJK/CSM chapters. Regression test added.

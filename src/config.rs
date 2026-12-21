@@ -234,6 +234,10 @@ pub struct RenderConfig {
     pub min_hscale: f32,
     #[serde(default = "d_max_lines_normal")]
     pub max_lines_normal: usize,
+    /// Use red/display coloured styling for shouts & profanity. Disable for consistent black
+    /// manga lettering where all dialogue is uppercase.
+    #[serde(default = "d_true")]
+    pub colored_shouts: bool,
 }
 fn d_quality() -> u8 {
     92
@@ -260,6 +264,7 @@ impl Default for RenderConfig {
             auto_condense: true,
             min_hscale: d_min_hscale(),
             max_lines_normal: d_max_lines_normal(),
+            colored_shouts: true,
         }
     }
 }

@@ -557,7 +557,7 @@ pub fn clean_bubble_lettering(
     let halo: i32 = if dark_paper {
         ((r.h * 0.30).max(r.w * 0.06)).clamp(12.0, 48.0) as i32
     } else {
-        (((r.h * 0.55).max(r.w * 0.16)).max(24.0)).clamp(12.0, 240.0) as i32
+        (((r.h * 0.35).max(r.w * 0.10)).max(24.0)).clamp(12.0, 64.0) as i32
     };
     let ring_pad = 24i32;
     let pad = halo + ring_pad;
@@ -916,6 +916,7 @@ pub fn clean_bubble_lettering(
         // widen only when a tinted or gradient paper needs it to form a valid interior mask.
         let mut interior = vec![false; n];
         let mut have_interior = false;
+        let mut leaked = false;
         for tol in [58i32, 90, 130, 175] {
             let mut paper_like = vec![false; n];
             for i in 0..n {
@@ -947,6 +948,34 @@ pub fn clean_bubble_lettering(
                 if l > 0 && selected[l] {
                     seed[i] = true;
                 }
+            }
+            // Leak guard: an open bubble outline/tail can connect the interior paper to the page
+            // background. A closed bubble interior stays inside the crop (or touches at most the
+            // sides where the bubble meets the image edge); page-background leakage floods all
+            // four crop borders and is implausibly large. Never erase pixels outside the bubble.
+            let (mut t_top, mut t_bot, mut t_left, mut t_right) = (false, false, false, false);
+            for (i, &is_seed) in seed.iter().enumerate() {
+                if is_seed {
+                    let x = i % cw;
+                    let y = i / cw;
+                    if y == 0 {
+                        t_top = true;
+                    }
+                    if y + 1 == ch {
+                        t_bot = true;
+                    }
+                    if x == 0 {
+                        t_left = true;
+                    }
+                    if x + 1 == cw {
+                        t_right = true;
+                    }
+                }
+            }
+            let seed_count = seed.iter().filter(|&&v| v).count();
+            if (t_top && t_bot && t_left && t_right) || seed_count > rect_area.saturating_mul(16) {
+                leaked = true;
+                continue;
             }
             let mut reachable = vec![false; n];
             let mut q: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
@@ -997,6 +1026,13 @@ pub fn clean_bubble_lettering(
                 for i in 0..n {
                     cand[i] = !reachable[i];
                 }
+                // Reject leaked/gigantic interiors; a genuine bubble interior is at most a few
+                // times the text box area.
+                let total = cand.iter().filter(|&&v| v).count();
+                if total > rect_area.saturating_mul(16) {
+                    leaked = true;
+                    continue;
+                }
                 interior = cand;
                 have_interior = true;
                 break;
@@ -1004,9 +1040,17 @@ pub fn clean_bubble_lettering(
         }
         if have_interior {
             allowed_mask = interior.clone();
+        } else if leaked {
+            // Open/leaky outline: safely clean only inside the text box without touching art or
+            // background glyph-like details (cat drawings, speed lines, neighbouring speech).
+            clean_fallback_rect(
+                img, &rgb, &ddom, &dblur, cw, ch, cx0, cy0, rx0c, ry0c, rx1c, ry1c, bg,
+            );
+            return;
         } else {
             interior = allowed_mask.clone();
-            if !interior.iter().any(|&v| v) {
+            let int_total = interior.iter().filter(|&&v| v).count();
+            if int_total < 1 || int_total > rect_area.saturating_mul(16) {
                 clean_fallback_rect(
                     img, &rgb, &ddom, &dblur, cw, ch, cx0, cy0, rx0c, ry0c, rx1c, ry1c, bg,
                 );
@@ -1325,6 +1369,7 @@ struct DrawPrep {
     color: [u8; 4],
     max_lines: usize,
     shadow: bool,
+    ellipse: bool,
     text: String,
     pad_x: f32,
     pad_y: f32,
@@ -1429,7 +1474,10 @@ pub fn render_page(
             continue;
         }
         let rect = clamp_rect(&b.bbox, w, h);
-        let style = classify_bubble(b);
+        let mut style = classify_bubble(b);
+        if !cfg.render.colored_shouts && matches!(style, Style::Shout | Style::Profane) {
+            style = Style::Normal;
+        }
         let kind = b.effective_kind();
         let plate = matches!(style, Style::Sfx | Style::Thought | Style::Ending)
             || matches!(kind, "narration" | "sfx");
@@ -1519,8 +1567,19 @@ pub fn render_page(
             let extra = ((aspect - 0.8).max(0.0) * 4.0) as usize;
             max_lines = (max_lines + extra).min(18);
         }
-        let pad_x = (rect.w * 0.035).max(2.0);
-        let pad_y = (rect.h * 0.03).max(2.0);
+        let ellipse = !plate
+            && kind != "free"
+            && matches!(style, Style::Normal | Style::Shout | Style::Profane);
+        let pad_x = if ellipse {
+            (rect.w * 0.055).max(3.0)
+        } else {
+            (rect.w * 0.035).max(2.0)
+        };
+        let pad_y = if ellipse {
+            (rect.h * 0.055).max(3.0)
+        } else {
+            (rect.h * 0.03).max(2.0)
+        };
         let inner = Rect {
             x: rect.x + pad_x,
             y: rect.y + pad_y,
@@ -1533,8 +1592,14 @@ pub fn render_page(
             .max(18.0);
         // Optional slight horizontal condensing: if a narrow bubble must otherwise shrink the
         // text, condense horizontally (bounded) to keep the lettering readable and substantial.
+        // Oval speech bubbles use ellipse fitting instead so text never crosses the outline.
         let mut hscale = 1.0f32;
-        if cfg.render.auto_condense && !plate && rot.abs() < 2.0 && text.chars().count() > 6 {
+        if cfg.render.auto_condense
+            && !plate
+            && !ellipse
+            && rot.abs() < 2.0
+            && text.chars().count() > 6
+        {
             let hs = prof.min_hscale;
             if hs < 0.985 {
                 let normal_fit = te.fit(
@@ -1577,6 +1642,7 @@ pub fn render_page(
             color,
             max_lines,
             shadow,
+            ellipse,
             text,
             pad_x,
             pad_y,
@@ -1627,10 +1693,50 @@ pub fn render_page(
                 w: (lw as f32 - 2.0 * p.pad_x).max(4.0),
                 h: (lh as f32 - 2.0 * p.pad_y).max(4.0),
             };
-            let r = te.draw_fitted_checked(
-                &mut layer,
+            let r = if p.ellipse {
+                te.draw_fitted_ellipse(
+                    &mut layer,
+                    t,
+                    layer_rect,
+                    p.family,
+                    p.weight,
+                    p.color,
+                    p.max_size,
+                    8.0,
+                    p.line_factor,
+                    p.max_lines,
+                    p.shadow,
+                    p.outline,
+                )
+            } else {
+                te.draw_fitted_checked(
+                    &mut layer,
+                    t,
+                    layer_rect,
+                    p.family,
+                    p.weight,
+                    p.color,
+                    p.max_size,
+                    8.0,
+                    p.line_factor,
+                    p.max_lines,
+                    p.shadow,
+                    p.outline,
+                )
+            };
+            let rotated = rotate_layer(&layer, p.rot);
+            blend_layer(
+                &mut img,
+                &rotated,
+                p.rect.x.round() as i32,
+                p.rect.y.round() as i32,
+            );
+            r
+        } else if p.ellipse {
+            te.draw_fitted_ellipse(
+                &mut img,
                 t,
-                layer_rect,
+                p.inner,
                 p.family,
                 p.weight,
                 p.color,
@@ -1640,15 +1746,7 @@ pub fn render_page(
                 p.max_lines,
                 p.shadow,
                 p.outline,
-            );
-            let rotated = rotate_layer(&layer, p.rot);
-            blend_layer(
-                &mut img,
-                &rotated,
-                p.rect.x.round() as i32,
-                p.rect.y.round() as i32,
-            );
-            r
+            )
         } else {
             te.draw_fitted_scaled(
                 &mut img,
