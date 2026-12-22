@@ -70,48 +70,83 @@ pub fn dominant_color(img: &RgbaImage, r: Rect) -> [u8; 3] {
     ]
 }
 
-/// Robust paper/background colour for a bubble: per-channel median over the text box plus a
-/// small margin. Unlike a colour histogram mode, this is not fooled by large white/bright
-/// lettering filling most of the tight OCR box, and it handles gradients/glow cleanly.
+/// Robust paper/background colour for a bubble: per-channel median over the text box.
+///
+/// Two candidate regions are sampled: the box plus a small outward pad (finds paper around a tight
+/// OCR box even when bold lettering fills most of the box) and the central inscribed part of the
+/// box (finds paper inside a full-bubble box whose corners/padding contain dark artwork). The
+/// brighter median wins, because speech-bubble paper is light; this fixes both failure modes
+/// without being fooled by dark text or surrounding artwork.
 pub fn paper_background(img: &RgbaImage, r: Rect) -> [u8; 3] {
-    let iw = img.width() as i32;
-    let ih = img.height() as i32;
-    let pad = (r.w.min(r.h) * 0.12).clamp(8.0, 24.0) as i32;
-    let x0 = (r.x as i32 - pad).clamp(0, iw);
-    let y0 = (r.y as i32 - pad).clamp(0, ih);
-    let x1 = ((r.x + r.w) as i32 + pad).clamp(0, iw);
-    let y1 = ((r.y + r.h) as i32 + pad).clamp(0, ih);
-    if x1 <= x0 || y1 <= y0 {
-        return dominant_color(img, r);
-    }
-    let mut rs: Vec<u8> = Vec::new();
-    let mut gs: Vec<u8> = Vec::new();
-    let mut bs: Vec<u8> = Vec::new();
-    let step = (((x1 - x0) * (y1 - y0)) / 40_000).max(1);
-    let mut counter = 0i32;
-    let mut y = y0;
-    while y < y1 {
-        let mut x = x0;
-        while x < x1 {
-            if counter % step == 0 {
-                let p = img.get_pixel(x as u32, y as u32);
-                rs.push(p[0]);
-                gs.push(p[1]);
-                bs.push(p[2]);
-            }
-            counter += 1;
-            x += 1;
+    fn median_region(img: &RgbaImage, x0: i32, y0: i32, x1: i32, y1: i32) -> Option<[u8; 3]> {
+        let iw = img.width() as i32;
+        let ih = img.height() as i32;
+        let x0 = x0.clamp(0, iw);
+        let y0 = y0.clamp(0, ih);
+        let x1 = x1.clamp(0, iw);
+        let y1 = y1.clamp(0, ih);
+        if x1 <= x0 || y1 <= y0 {
+            return None;
         }
-        y += 1;
+        let mut rs: Vec<u8> = Vec::new();
+        let mut gs: Vec<u8> = Vec::new();
+        let mut bs: Vec<u8> = Vec::new();
+        let step = (((x1 - x0) * (y1 - y0)) / 40_000).max(1);
+        let mut counter = 0i32;
+        let mut y = y0;
+        while y < y1 {
+            let mut x = x0;
+            while x < x1 {
+                if counter % step == 0 {
+                    let p = img.get_pixel(x as u32, y as u32);
+                    rs.push(p[0]);
+                    gs.push(p[1]);
+                    bs.push(p[2]);
+                }
+                counter += 1;
+                x += 1;
+            }
+            y += 1;
+        }
+        if rs.is_empty() {
+            return None;
+        }
+        rs.sort_unstable();
+        gs.sort_unstable();
+        bs.sort_unstable();
+        let mid = rs.len() / 2;
+        Some([rs[mid], gs[mid], bs[mid]])
     }
-    if rs.is_empty() {
-        return dominant_color(img, r);
+
+    let pad = (r.w.min(r.h) * 0.12).clamp(8.0, 24.0) as i32;
+    let pad_bg = median_region(
+        img,
+        r.x as i32 - pad,
+        r.y as i32 - pad,
+        (r.x + r.w) as i32 + pad,
+        (r.y + r.h) as i32 + pad,
+    );
+    let inset_x = (r.w * 0.18).max(1.0);
+    let inset_y = (r.h * 0.18).max(1.0);
+    let inner_bg = median_region(
+        img,
+        (r.x + inset_x) as i32,
+        (r.y + inset_y) as i32,
+        (r.x + r.w - inset_x) as i32,
+        (r.y + r.h - inset_y) as i32,
+    );
+    match (pad_bg, inner_bg) {
+        (Some(a), Some(b)) => {
+            if luma(b) > luma(a) {
+                b
+            } else {
+                a
+            }
+        }
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => dominant_color(img, r),
     }
-    rs.sort_unstable();
-    gs.sort_unstable();
-    bs.sort_unstable();
-    let mid = rs.len() / 2;
-    [rs[mid], gs[mid], bs[mid]]
 }
 
 /// Erase original lettering inside `r` using the current image as both source and target.

@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased — Ancient Sovereign rendering fixes
+
+- **Clean page cuts in slices mode**: page boundaries are chosen at any gap between text boxes
+  (not only at source slice seams) and prefer >=40px clearance, so a bubble or its spiky halo is
+  never sliced across two KUMO pages (this previously left half a poem/bubble behind at a page edge).
+- **Bubble boxes stay inside bubble paper**: `snap_and_promote` snaps single bubbles to an inset of
+  the enclosed paper body instead of the full bounding rectangle, keeps VLM/local-OCR boxes for
+  merged overlapping bubbles, and trims overlapping final boxes apart while preserving the smaller
+  bubble — no overlapping translations or flat-filled rectangles on busy artwork.
+- **KUMO `paper_background` samples the central text-box area** rather than padding outside the
+  box, so surrounding artwork no longer pollutes the paper colour median (which made cleanup leave
+  original English text ghosting under the translation or repaint a bubble flat blue).
+- **Dark/busy bubble detection** requires genuinely dark paper (or very high dark fraction), so a
+  white bubble whose box includes some artwork stays a cleaned speech bubble instead of becoming a
+  dark narration plate; narration plate padding is tighter; Tapas/Kuaikan content-advisory lines
+  (`THIS EPISODE CONTAINS...`, `• SEXUALITY • SEXUAL HARASSMENT`) are filtered as credits.
+- **Long-series disk backpressure** (`OFFLOAD_MAX_DONE` / `KUMO_PULL_MAX_BACKLOG`, helper cleanup
+  after import) and **80 JPEG quality** with 640px render inputs are documented for Ancient
+  Sovereign; new Python tests cover overlap resolution, box helpers and advisory filtering.
+
 ## v0.9.5 — 2026-12-21
 
 - **New series: The Ancient Sovereign of Eternity / برترین حاکم باستانی** — complete config, glossary and story bible under `pipeline/series/ancient-sovereign` (594 chapters, ongoing; promo chapter 0 skipped). Ready for Telegram + D1 + archive publication.

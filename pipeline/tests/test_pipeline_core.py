@@ -11,7 +11,7 @@ from common import (Series, archive_label, archive_pdf_rel, chapter_list_ordered
                     patch_toml_section)
 from alt_source import looks_placeholder
 from filters import combine_text, should_skip
-from prepare_comic import filter_and_dedupe
+from prepare_comic import (_inset_box, _pad_box, _resolve_overlaps, filter_and_dedupe)
 import source_direct
 from unittest import mock
 
@@ -53,6 +53,40 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(should_skip('THE BEGINNING AFTER THE END UPDATES 3 TIMES A MONTH', 'free', {}, box), 'credit')
         self.assertEqual(should_skip('FU-$-!!#@!', 'free', {}, [40, 10, 100, 30]), 'gibberish')
         self.assertIsNone(should_skip("DON'T WORRY, I'LL SAVE YOU!", 'bubble', {}, [10, 10, 300, 60]))
+
+    def test_tapas_advisory_lines_filtered(self):
+        for t in ['THIS EPISODE CONTAINS DEPICTIONS AND/OR STRONG IMPLICATIONS OF THE FOLLOWING:',
+                  '\u2022 SEXUALITY \u2022 SEXUAL HARASSMENT',
+                  '\u2022 VIOLENCE \u2022 GORE']:
+            self.assertEqual(should_skip(t, 'free', {'k': 'free', 's': t}, (40, 40, 760, 120), 9000),
+                             'credit', t)
+
+
+class BoxGeometryTests(unittest.TestCase):
+    def test_pad_and_inset_box(self):
+        self.assertEqual(_pad_box([10, 20, 30, 40], 100, 100, 0.5, 0.5, 1, 1),
+                         [0.0, 9.0, 41.0, 51.0])
+        self.assertEqual(_inset_box([0, 0, 100, 50], 0.1, 0.2), [10.0, 10.0, 90.0, 40.0])
+
+    def test_overlap_resolution_preserves_small_bubble(self):
+        # small bubble above/overlapping a large one: trim only the larger box
+        small = {'box': [100, 100, 200, 130], 'core': [100, 100, 200, 130]}
+        big = {'box': [80, 120, 400, 300], 'core': [80, 125, 400, 300]}
+        _resolve_overlaps([small, big], gap=3.0)
+        self.assertEqual(small['box'], [100, 100, 200, 130])
+        self.assertEqual(big['box'][1], 133.0)
+        self.assertGreaterEqual(big['box'][1], small['box'][3] + 3.0)
+
+    def test_overlap_resolution_symmetric_vertical_and_horizontal(self):
+        a = {'box': [0, 0, 100, 100], 'core': [0, 0, 100, 100]}
+        b = {'box': [40, 40, 140, 140], 'core': [40, 40, 140, 140]}
+        _resolve_overlaps([a, b], gap=2.0)
+        # 40x40 overlap -> horizontal split (smaller overlap? both 40 -> vertical split wins tie)
+        self.assertLessEqual(a['box'][3], b['box'][1])
+        c = {'box': [0, 0, 200, 80], 'core': [0, 0, 200, 80]}
+        d = {'box': [170, 10, 250, 90], 'core': [170, 10, 250, 90]}
+        _resolve_overlaps([c, d], gap=2.0)
+        self.assertLessEqual(c['box'][2], d['box'][0])
 
     def test_combine_text_seams(self):
         self.assertEqual(combine_text('BUT HOW DID', 'BUT HOW DID I DIE?'), 'BUT HOW DID I DIE?')

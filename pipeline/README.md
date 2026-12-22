@@ -141,18 +141,25 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
      are built from the stitched slices and sent to `/api/pctr` as inline JPEG images. Bubbles that
      cross source slice seams are therefore read whole; overlapping readings are merged by majority
      vote/longest complete text, favouring non-edge-cut readings.
-3. Clean the text boxes: the stitcher places KUMO page boundaries only at *clean seams* (no bubble
-   touches/crosses the seam) and groups slices up to `max_page_height` (falling back to a slice seam
-   within the limit instead of creating extremely tall pages); images are saved as JPEG quality 93
-   with normalised 0..1000 sidecars. Every output page is then passed through `snap_and_promote`:
-   VLM speech boxes snap to the actual enclosed paper component (tail trimmed), rectangular light
-   boxes become rectangle-fitted `free` text, and dark/busy speech bubbles become opaque narration
-   plates. If a VLM box misses its bubble or shifts too far, local RapidOCR (optional dependency,
-   installed on the offload helper) re-locates the text lines on a crop around the box and trigram
-   matching picks the correct lines before snapping; two texts can never snap to the same component.
-   Floating narration/free boxes get generous plate padding so white-on-dark captions are fully
-   covered. Cover/credit pages are never auto-dropped (they often share the 5000px image with the
-   opening story panel); credit text boxes are filtered instead.
+3. Clean the text boxes: the stitcher places KUMO page boundaries only at clean cuts in the stitched
+   strip (slice seams or gaps between text boxes, preferring >=40px clearance so spiky bubble halos
+   and panel edges are never cut) and groups up to `max_page_height`; images are saved as JPEG
+   quality 93 (optionally downscaled to `extraction.render_width`) with normalised 0..1000
+   sidecars. Every output page is then passed through `snap_and_promote`:
+   single-bubble VLM boxes snap to an *inset* of the actual enclosed paper component (tail
+   trimmed; staying inside the paper keeps KUMO's paper-colour estimate on the bubble and its
+   cleanup away from the outline), rectangular light boxes become rectangle-fitted `free` text,
+   and dark/busy speech bubbles become opaque narration plates with modest padding. Merged
+   components that contain another annotation's text (overlapping bubbles) keep their own VLM /
+   local-OCR boxes, and overlapping final boxes are trimmed apart, preserving the smaller bubble
+   so no two translations are ever drawn on top of each other. If a VLM box misses its bubble or
+   shifts too far, local RapidOCR (optional dependency, installed on the offload helper) re-locates
+   the text lines on a crop around the box and trigram matching picks the correct lines.
+   Cover/credit pages are never auto-dropped (they often share the 5000px image with the opening
+   story panel); Tapas/Kuaikan credits, content-advisory lines and meta text boxes are filtered.
+4. KUMO's `paper_background` samples the central part of each text box (not an outward pad), so a
+   bubble on dark artwork no longer gets a polluted paper colour that turned cleanup into a flat
+   rectangle; bubble outlines and gradients stay intact.
 4. Filters remove scanlation credits (including `Color by:` / `QC by:` / `Editors:` /
    `Designers:` / production-manager credit blocks), title-page meta, patreon/discord/update
    notices, SFX/art lettering, gibberish and OCR hallucinations while keeping story dialogue and
