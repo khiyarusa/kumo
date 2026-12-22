@@ -16,6 +16,10 @@
   white bubble whose box includes some artwork stays a cleaned speech bubble instead of becoming a
   dark narration plate; narration plate padding is tighter; Tapas/Kuaikan content-advisory lines
   (`THIS EPISODE CONTAINS...`, `• SEXUALITY • SEXUAL HARASSMENT`) are filtered as credits.
+- **Repeated system/effect banners** (e.g. a tiled `DEFEATED XUAN LAN IN ONE HIT!` effect across a
+  panel) are left as original artwork instead of translating every tile into overlapping plates;
+  local OCR relocation is only spent on mixed/unsure boxes (clean light or dark VLM boxes are
+  trusted), keeping dense chapters fast on shared CPU.
 - **Long-series disk backpressure** (`OFFLOAD_MAX_DONE` / `KUMO_PULL_MAX_BACKLOG`, helper cleanup
   after import) and **80 JPEG quality** with 640px render inputs are documented for Ancient
   Sovereign; new Python tests cover overlap resolution, box helpers and advisory filtering.

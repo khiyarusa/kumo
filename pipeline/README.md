@@ -154,9 +154,12 @@ Archive files use zero-padded integers (`Chapter 001 - fa.pdf`) or decimal label
    local-OCR boxes, and overlapping final boxes are trimmed apart, preserving the smaller bubble
    so no two translations are ever drawn on top of each other. If a VLM box misses its bubble or
    shifts too far, local RapidOCR (optional dependency, installed on the offload helper) re-locates
-   the text lines on a crop around the box and trigram matching picks the correct lines.
-   Cover/credit pages are never auto-dropped (they often share the 5000px image with the opening
-   story panel); Tapas/Kuaikan credits, content-advisory lines and meta text boxes are filtered.
+   the text lines on a crop around the box and trigram matching picks the correct lines. Local OCR
+   is only spent on mixed/uncertain boxes (clean light/dark VLM boxes are trusted), and repeated
+   tiled system/effect banners such as `DEFEATED ... IN ONE HIT!` are left as original artwork
+   instead of overlapping plates. Cover/credit pages are never auto-dropped (they often share the
+   5000px image with the opening story panel); Tapas/Kuaikan credits, content-advisory lines and
+   meta text boxes are filtered.
 4. KUMO's `paper_background` samples the central part of each text box (not an outward pad), so a
    bubble on dark artwork no longer gets a polluted paper colour that turned cleanup into a flat
    rectangle; bubble outlines and gradients stay intact.

@@ -584,6 +584,18 @@ def snap_and_promote(items: list[dict], im) -> int:
         if DBG:
             print('[snap]', *a, flush=True)
     local_calls = 0
+
+    def box_trustworthy(box):
+        """Cheap check before spending seconds on local OCR: a light-paper text box or a clearly
+        dark plate box is already usable from the VLM; only mixed boxes (white bubble + lots of
+        artwork) need OCR relocation."""
+        med, dark, light = _box_light_stats(im, box)
+        if med >= 155 and light >= 0.28 and dark <= 0.33:
+            return True
+        if med <= 125 and light <= 0.30:
+            return True
+        return False
+
     gray = np.asarray(im.convert('L'))
     H, W = gray.shape
     labels, stats = _paper_components(gray)
@@ -702,7 +714,8 @@ def snap_and_promote(items: list[dict], im) -> int:
             if suspicious:
                 loc = None
                 base_area = (x1 - x0) * (y1 - y0)
-                if local_calls < 10 and base_area <= 0.10 * page_area:
+                if (local_calls < 10 and base_area <= 0.10 * page_area
+                        and not box_trustworthy(base)):
                     local_calls += 1
                     entry['local_tried'] = True
                     loc = _local_text_box(im, base, txt)
@@ -754,10 +767,12 @@ def snap_and_promote(items: list[dict], im) -> int:
             # Two texts share one paper component (overlapping/touching bubbles). Snapping both
             # to the merged body would make them collide; re-locate this bubble's own text lines
             # with local OCR when possible, otherwise keep its own VLM box.
-            if e['k'] == 'bubble' and not e.get('local_tried') and local_calls < 20:
+            if (e['k'] == 'bubble' and not e.get('local_tried') and local_calls < 20
+                    and not box_trustworthy(e['orig_base'])):
                 local_calls += 1
                 e['local_tried'] = True
                 loc = _local_text_box(im, e['orig_base'], clean_text(e['it'].get('s', '')))
+                dbg('shared-local', e['it'].get('s','')[:28], 'found', loc is not None, 'calls', local_calls)
                 if loc is not None:
                     lbox = _pad_box(loc, W, H, 0.0, 0.0, 4.0, 4.0)
                     e['base'] = lbox
@@ -826,10 +841,12 @@ def snap_and_promote(items: list[dict], im) -> int:
                 # A merged component likely swallowed another bubble; locate our own text lines
                 # instead of using the oversized VLM/component box.
                 found = False
-                if not e.get('local_tried') and local_calls < 20:
+                if (not e.get('local_tried') and local_calls < 20
+                        and not box_trustworthy(e['orig_base'])):
                     local_calls += 1
                     e['local_tried'] = True
                     loc = _local_text_box(im, e['orig_base'], clean_text(e['it'].get('s', '')))
+                    dbg('contain-local', e['it'].get('s','')[:28], 'found', loc is not None, 'calls', local_calls)
                     if loc is not None:
                         lbox = _pad_box(loc, W, H, 0.0, 0.0, 4.0, 4.0)
                         e['base'] = lbox
@@ -872,6 +889,7 @@ def snap_and_promote(items: list[dict], im) -> int:
             it['k'] = e['k']
             it['box'] = [float(v) for v in e['box']]
             changed += 1
+    dbg('page done local_calls', local_calls, 'entries', len(entries))
     return changed
 
 
@@ -1048,8 +1066,26 @@ def prepare_slices(series, paths: Paths, key: str, data: dict, inp: Path, kd: Pa
         for im_s in slice_imgs.values():
             if im_s is not None:
                 im_s.close()
+    # Repeated system/effect banners (e.g. "DEFEATED XUAN LAN IN ONE HIT!" tiled across a panel
+    # as artwork) are decorative lettering, not dialogue. Translating every tile places overlapping
+    # plates over the art and leaves partial English ghosts, so leave the effect art untouched.
+    effect_re = re.compile(r'\b(?:DEFEATED|IN ONE HIT|LEVEL UP|CRITICAL|COMBO|DAMAGE|EXP|RANK|ACHIEVEMENT|VICTORY|DEFEAT)\b', re.I)
+    def _norm_txt(t: str) -> str:
+        return re.sub(r'[^a-z0-9]+', ' ', (t or '').lower()).strip()
+    from collections import Counter as _Counter
+    _rep = _Counter(_norm_txt(x.get('s', '')) for x in clustered if (x.get('k') or 'bubble') != 'bubble')
+    effect_banners = {t for t, n in _rep.items() if n >= 3 and t and effect_re.search(t)}
+    effect_skipped = 0
+    filtered_input = []
+    for x in clustered:
+        if (x.get('k') or 'bubble') != 'bubble' and _norm_txt(x.get('s', '')) in effect_banners:
+            effect_skipped += 1
+            continue
+        filtered_input.append({'k': x['k'], 's': x['s'], 'box': x['box']})
     kept, stats = filter_and_dedupe(
-        [{'k': x['k'], 's': x['s'], 'box': x['box']} for x in clustered], page_h=0, tag=key, series_title=series.title_en)
+        filtered_input, page_h=0, tag=key, series_title=series.title_en)
+    if effect_skipped:
+        stats['effect-banner'] = stats.get('effect-banner', 0) + effect_skipped
 
     # --- drop leading/trailing credit-or-meta-only source pages (cover/credits/end cards) ----
     # Only pages where OCR found text but no story item survived filtering are dropped, so silent
