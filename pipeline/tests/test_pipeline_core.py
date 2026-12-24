@@ -10,6 +10,7 @@ from common import (Series, archive_label, archive_pdf_rel, chapter_list_ordered
                     delegated_key, key_from_chapter, key_is_decimal, key_sort_tuple, normalize_key,
                     patch_toml_section)
 from alt_source import looks_placeholder
+from vlm_ocr import _parse_items
 from filters import combine_text, should_skip
 from prepare_comic import (_inset_box, _pad_box, _resolve_overlaps, filter_and_dedupe)
 import source_direct
@@ -397,6 +398,17 @@ class DedupeAndCreditTests(unittest.TestCase):
         self.assertEqual(len(kept), 1)
         self.assertEqual(kept[0]['type'], 'free')
         self.assertEqual(st, {})
+
+    def test_vlm_parse_salvages_truncated_json(self):
+        good = '[{"b":[100,200,500,380],"k":"bubble","s":"Hello there."},{"b":[50,600,900,700],"k":"free","s":"Second line."}]'
+        items = _parse_items(good, 800, 2400)
+        self.assertEqual(len(items), 2)
+        # output cut off mid-object by max_tokens: keep the complete objects already emitted
+        trunc = '[{"b":[100,200,500,380],"k":"bubble","s":"Hello there."},{"b":[50,600,900,"k":"free","s":"Second line.'
+        items = _parse_items(trunc, 800, 2400)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['s'], 'Hello there.')
+        self.assertIsNone(_parse_items('not json at all', 800, 2400))
 
     def test_promote_free_light_bubble(self):
         try:

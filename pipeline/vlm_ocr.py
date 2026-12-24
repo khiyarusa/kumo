@@ -59,6 +59,32 @@ def _parse_items(content: str, w: int, h: int) -> list[dict] | None:
                 v = json.loads(m.group(0))
             except Exception:  # noqa: BLE001
                 v = None
+    if v is None:
+        # A dense band can hit max_tokens and return a truncated JSON array. Salvage every
+        # complete object emitted before the cut; overlapping OCR bands cover the tail, so the
+        # chapter still extracts instead of failing after retries.
+        dec = json.JSONDecoder()
+        start = content.find('[')
+        if start < 0:
+            start = content.find('{')
+        if start >= 0:
+            pos = start + (1 if content[start] == '[' else 0)
+            salv = []
+            n = len(content)
+            while pos < n:
+                j = content.find('{', pos)
+                if j < 0:
+                    break
+                try:
+                    obj, end = dec.raw_decode(content[j:])
+                except Exception:  # noqa: BLE001
+                    pos = j + 1
+                    continue
+                if isinstance(obj, dict):
+                    salv.append(obj)
+                pos = j + end
+            if salv:
+                v = salv
     if isinstance(v, dict):
         v = v.get('items') or v.get('bubbles') or []
     if not isinstance(v, list):
@@ -128,7 +154,7 @@ def vlm_ocr(jpeg: bytes, w: int, h: int, env: dict | None = None, timeout: int =
             {'type': 'image_url', 'image_url': {'url': data_url}},
         ]}],
         'temperature': 0.1,
-        'max_tokens': 3000,
+        'max_tokens': int(os.environ.get('VLM_MAX_TOKENS', '8192')),
         'thinking': {'type': 'disabled'},
     }
     last = None

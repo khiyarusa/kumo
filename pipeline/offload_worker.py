@@ -187,9 +187,12 @@ def main():
                     log('W', f'ch{key}: error {e}')
                 time.sleep(10 if attempt == 1 else 0)
             if not success and not (done_dir / f'ch{key}.ok').exists():
-                log('W', f'ch{key}: failed — requeueing for retry later')
+                # Retry the failed chapter before moving far ahead: publishing is sequential, so a
+                # missing frontier chapter would otherwise stall the whole queue when the helper's
+                # done-marker cap fills up with later chapters.
+                log('W', f'ch{key}: failed — will retry after cooldown')
                 with qlock:
-                    queue.append(key)
+                    queue.insert(min(idx[0], len(queue)), key)
                 time.sleep(20)
 
     threads = [threading.Thread(target=worker, args=(i + 1,), name=f'W{i + 1}', daemon=True) for i in range(args.workers)]

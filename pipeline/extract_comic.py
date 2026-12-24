@@ -146,14 +146,24 @@ def main() -> None:
             futs[ex.submit(download_one, kuru, series.source, url, stem)] = i
         results = [None] * len(pages)
         dl_error = None
+        skipped_pages = []
         for f in concurrent.futures.as_completed(futs):
             i = futs[f]
             try:
                 p, w, h = f.result()
             except Exception as e:  # noqa: BLE001
+                msg = str(e)
+                # Spacer/divider/tiny placeholder source images (e.g. an 800x15 strip) are not
+                # story pages: skip a few of them instead of failing the whole chapter.
+                if len(pages) > 3 and ('invalid image dims' in msg or 'tiny image' in msg):
+                    skipped_pages.append((i + 1, msg[:80]))
+                    results[i] = None
+                    continue
                 dl_error = f'page {i + 1} download failed: {e}'
                 continue
             results[i] = (p, w, h)
+        if skipped_pages:
+            log('E', f'ch{key}: skipped {len(skipped_pages)} tiny/invalid source page(s): {skipped_pages[:3]}')
         if dl_error:
             # A single dead/1x1/corrupt source page must not kill the whole chapter: when the
             # series defines a fallback provider, transparently extract the real chapter there.
@@ -167,11 +177,15 @@ def main() -> None:
                 run_alt_extract(series, paths, key, kuru, tag='E')
                 return
             raise SystemExit(f'ch{key}: {dl_error}')
-            if (i + 1) % 10 == 0 or len(raw_files) == 0:
-                pass
-        for i, (p, w, h) in enumerate(results):
+        pages = [u for i, u in enumerate(pages) if results[i] is not None]
+        for i, res in enumerate(results):
+            if res is None:
+                continue
+            p, w, h = res
             raw_files.append(str(p.relative_to(work)))
             dims.append([w, h])
+        if not dims:
+            raise SystemExit(f'ch{key}: no valid source pages downloaded')
     log('E', f'ch{key}: downloaded {len(dims)} image(s) in {time.time()-t0:.1f}s')
 
     heights = [h for _, h in dims]

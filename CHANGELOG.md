@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased — Ancient Sovereign rendering fixes
+## Unreleased — long-run resilience
+
+- **VLM OCR truncation recovery**: `max_tokens` raised to 8192 (configurable via `VLM_MAX_TOKENS`)
+  and `_parse_items` salvages complete objects from a truncated JSON array, so dense OCR bands no
+  longer fail a whole chapter after retries.
+- **Tiny/invalid source pages are skipped** (spacer strips like 800x15 or tiny CDN placeholders)
+  instead of aborting extraction of the entire chapter.
+- **Offload worker retries a failed chapter before moving ahead**, preventing later prepared
+  chapters from filling the done-marker cap while a missing frontier chapter stalls publishing.
+- **Ancient Sovereign rendering fixes**
 
 - **Clean page cuts in slices mode**: page boundaries are chosen at any gap between text boxes
   (not only at source slice seams) and prefer >=40px clearance, so a bubble or its spiky halo is
